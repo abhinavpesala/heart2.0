@@ -375,17 +375,17 @@ export default function App() {
       </aside>
 
       {/* CENTER PANEL */}
-      <section className="col-span-5 glass-panel rounded-2xl overflow-hidden relative">
-        <div className="absolute top-4 left-4 z-10">
-          <h2 className="text-sm font-semibold text-white">3D Cardiac Visualization</h2>
-          <p className="text-xs text-slate-400">Select an artery to inspect its predicted status</p>
-        </div>
-        <div className="w-full h-full">
-          <CardiacMesh />
-        </div>
+      <section className="col-span-5 relative flex items-center justify-center">
+        <CardiacMesh
+          vessels={result.vessels}
+          pulseRate={patient.PR}
+          selectedVessel={selectedVessel}
+          onSelectVessel={setSelectedVessel}
+        />
       </section>
 
       {/* RIGHT PANEL */}
+
       <aside className="col-span-4 glass-panel rounded-2xl p-4 overflow-y-auto space-y-4">
         <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
           <div className="flex items-center gap-2 mb-3">
