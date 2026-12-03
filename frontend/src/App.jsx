@@ -76,7 +76,7 @@ export default function App() {
   const bmi = (patient.Weight / Math.pow(patient.Length / 100, 2)).toFixed(1);
 
   const runPrediction = async (payload) => {
-    setApiStatus('updating');
+    setApiStatus((prev) => (prev === 'live' ? 'updating' : 'waking'));
     try {
       const res = await fetch(`${API_BASE}/predict`, {
         method: 'POST',
@@ -96,16 +96,17 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (liveUpdate) {
-      const timer = setTimeout(() => runPrediction(patient), 250);
-      return () => clearTimeout(timer);
-    }
+    if (!liveUpdate) return;
+    const timer = setTimeout(() => runPrediction(patient), 250);
+    return () => clearTimeout(timer);
   }, [patient, liveUpdate]);
 
-  const updateField = (key, value) => {
-    setPatient((prev) => ({ ...prev, [key]: value }));
-  };
-
+  // Auto-retry every 4 seconds while Render's free backend wakes up
+  useEffect(() => {
+    if (!liveUpdate || apiStatus === 'live') return;
+    const retry = setInterval(() => runPrediction(patient), 4000);
+    return () => clearInterval(retry);
+  }, [apiStatus, liveUpdate, patient]);
   return (
     <main className="h-screen w-screen grid grid-cols-12 gap-4 p-4 overflow-hidden select-none">
       {/* LEFT PANEL */}
