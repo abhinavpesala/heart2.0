@@ -36,12 +36,11 @@ export default function CardiacMesh({ vessels = {}, pulseRate = 72, selectedVess
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onerror = () => setBaseImg(null);
-    img.src = '/heart-views.png';
+    img.src = '/image.png';
     img.onload = () => {
       if (img.naturalWidth >= 2 && img.naturalHeight >= 2) setBaseImg(img);
     };
   }, []);
-
   // Recolor coronary vessels in each of the 4 quadrants based on LAD, LCX, RCA stenosis
   useEffect(() => {
     if (!baseImg) return;
