@@ -1,573 +1,297 @@
-import React, { useRef, useMemo } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, Html, Line } from '@react-three/drei';
-import * as THREE from 'three';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 
-function createTissueTextures() {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
+const VIEW_LABELS = ['Anterior View', 'Left Lateral View', 'Posterior View', 'Right Oblique View'];
 
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let i = 0; i < 900; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const len = 12 + Math.random() * 28;
-    const angle = -0.55 + (Math.random() - 0.5) * 0.45;
-    ctx.strokeStyle = i % 2 === 0 ? 'rgba(215,215,215,0.14)' : 'rgba(55,55,55,0.16)';
-    ctx.lineWidth = 0.8 + Math.random() * 1.4;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.quadraticCurveTo(
-      x + Math.cos(angle) * len * 0.5,
-      y + Math.sin(angle) * len * 0.5 + 3,
-      x + Math.cos(angle) * len,
-      y + Math.sin(angle) * len
-    );
-    ctx.stroke();
-  }
-
-  const bumpMap = new THREE.CanvasTexture(canvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(3, 3);
-  return bumpMap;
+function getStenosisRGB(pct) {
+  if (pct >= 75) return [244, 63, 94];   // High stenosis: vivid crimson red
+  if (pct >= 45) return [245, 197, 66];  // Moderate stenosis: warm golden yellow
+  return [56, 189, 248];                // Low stenosis: cool cyan blue
 }
 
-function getVesselColor(pct) {
-  if (pct >= 75) return '#ff2a3c';
-  if (pct >= 45) return '#f5c542';
-  return '#60c5ff';
+function getBadgeStyle(vessel, pct, selectedVessel) {
+  const active = selectedVessel === vessel;
+  const border =
+    pct >= 75
+      ? 'border-rose-400/80 shadow-[0_0_18px_rgba(244,63,94,0.45)]'
+      : pct >= 45
+      ? 'border-amber-300/80 shadow-[0_0_16px_rgba(245,197,66,0.35)]'
+      : 'border-sky-400/80 shadow-[0_0_16px_rgba(56,189,248,0.35)]';
+  const text = pct >= 75 ? 'text-rose-200' : pct >= 45 ? 'text-amber-200' : 'text-sky-200';
+  return `px-3 py-1.5 rounded-lg bg-slate-900/85 backdrop-blur-md border ${border} ${
+    active ? 'ring-2 ring-white/75 scale-105' : ''
+  } text-xs font-semibold tracking-wide cursor-pointer whitespace-nowrap transition-all ${text}`;
 }
 
-function createTaperingTube(points, rStart, rEnd, tubularSegments = 44, radialSegments = 10) {
-  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
-  const geo = new THREE.TubeGeometry(curve, tubularSegments, 1, radialSegments, false);
-  const pos = geo.attributes.position;
-  const ringCount = tubularSegments + 1;
-  const vertsPerRing = radialSegments + 1;
+export default function CardiacMesh({ vessels = {}, pulseRate = 72, selectedVessel = null, onSelectVessel = () => {} }) {
+  const [baseImg, setBaseImg] = useState(null);
+  const [yaw, setYaw] = useState(0); // 0 to 360 degrees
+  const [pitch, setPitch] = useState(0); // -18 to 18 degrees
+  const [zoom, setZoom] = useState(1);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStart = useRef({ x: 0, y: 0, yaw: 0, pitch: 0 });
+  const canvasRefs = [useRef(null), useRef(null), useRef(null), useRef(null)];
 
-  for (let i = 0; i < ringCount; i++) {
-    const t = i / tubularSegments;
-    const center = curve.getPointAt(t);
-    const radius = THREE.MathUtils.lerp(rStart, rEnd, Math.pow(t, 0.85));
-    for (let j = 0; j < vertsPerRing; j++) {
-      const idx = i * vertsPerRing + j;
-      const vx = pos.getX(idx) - center.x;
-      const vy = pos.getY(idx) - center.y;
-      const vz = pos.getZ(idx) - center.z;
-      pos.setXYZ(idx, center.x + vx * radius, center.y + vy * radius, center.z + vz * radius);
-    }
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function VesselBranchNetwork({ branches, pct, isSelected, onClick }) {
-  const color = getVesselColor(pct);
-  const geometries = useMemo(
-    () => branches.map((b) => createTaperingTube(b.points, b.rStart, b.rEnd)),
-    [branches]
-  );
-
-  return (
-    <group
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
-    >
-      {geometries.map((geo, idx) => (
-        <mesh key={idx} geometry={geo}>
-          <meshStandardMaterial
-            color={color}
-            emissive={color}
-            emissiveIntensity={isSelected ? 0.95 : pct >= 75 ? 0.65 : 0.35}
-            roughness={0.28}
-            metalness={0.08}
-          />
-        </mesh>
-      ))}
-    </group>
-  );
-}
-
-function AnatomicalHeart({ vessels, pulseRate, selectedVessel, onSelectVessel }) {
-  const heartRef = useRef();
-  const bumpMap = useMemo(() => createTissueTextures(), []);
-
-  const myocardiumGeo = useMemo(() => {
-    const geo = new THREE.SphereGeometry(1.38, 72, 72);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      let x = pos.getX(i);
-      let y = pos.getY(i);
-      let z = pos.getZ(i);
-
-      const ny = (y + 1.38) / 2.76;
-      const taper = 0.42 + 0.64 * Math.pow(ny, 0.65);
-      x *= taper * 1.05;
-      z *= taper * 0.88;
-      y *= 1.18;
-
-      x += (1 - ny) * 0.34;
-      z += (1 - ny) * 0.14;
-
-      const groove = Math.exp(-Math.pow((x - 0.15 * (1 - ny)) * 4.2, 2)) * (z > 0 ? -0.045 : 0);
-      const tissueWave =
-        Math.sin(x * 5.5 + y * 4.0) * 0.014 + Math.cos(y * 6.5 - z * 5.0) * 0.012;
-
-      pos.setXYZ(i, x + groove, y + tissueWave, z + groove);
-    }
-    geo.computeVertexNormals();
-    return geo;
+  // Load multi-angle anatomical heart image
+  useEffect(() => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onerror = () => setBaseImg(null);
+    img.src = '/heart-views.png';
+    img.onload = () => {
+      if (img.naturalWidth >= 2 && img.naturalHeight >= 2) setBaseImg(img);
+    };
   }, []);
 
-  const greatVessels = useMemo(() => {
-    const aortaArch = createTaperingTube(
-      [
-        [0.05, 1.05, 0.08],
-        [-0.08, 1.65, 0.05],
-        [-0.02, 2.08, -0.08],
-        [0.24, 2.06, -0.25],
-        [0.34, 1.55, -0.35],
-      ],
-      0.27,
-      0.23,
-      48,
-      18
-    );
-    const branch1 = createTaperingTube(
-      [
-        [-0.04, 1.98, -0.04],
-        [-0.12, 2.38, -0.02],
-      ],
-      0.085,
-      0.072,
-      16,
-      12
-    );
-    const branch2 = createTaperingTube(
-      [
-        [0.08, 2.05, -0.11],
-        [0.08, 2.44, -0.1],
-      ],
-      0.072,
-      0.06,
-      16,
-      12
-    );
-    const branch3 = createTaperingTube(
-      [
-        [0.2, 2.04, -0.19],
-        [0.25, 2.41, -0.2],
-      ],
-      0.072,
-      0.06,
-      16,
-      12
-    );
-    const pulmonaryTrunk = createTaperingTube(
-      [
-        [0.18, 0.92, 0.34],
-        [0.14, 1.38, 0.28],
-        [0.38, 1.54, 0.14],
-        [0.72, 1.48, 0.02],
-      ],
-      0.24,
-      0.18,
-      36,
-      16
-    );
-    const pulmonaryLeft = createTaperingTube(
-      [
-        [0.15, 1.42, 0.25],
-        [-0.25, 1.52, 0.12],
-      ],
-      0.17,
-      0.14,
-      20,
-      14
-    );
-    const svc = createTaperingTube(
-      [
-        [-0.58, 0.95, -0.05],
-        [-0.6, 1.65, -0.06],
-        [-0.58, 2.25, -0.05],
-      ],
-      0.22,
-      0.2,
-      28,
-      16
-    );
-    const pulmVeins = [
-      createTaperingTube(
-        [
-          [0.72, 0.92, -0.15],
-          [1.08, 0.98, -0.18],
-        ],
-        0.1,
-        0.09,
-        14,
-        12
-      ),
-      createTaperingTube(
-        [
-          [0.74, 0.68, -0.18],
-          [1.1, 0.68, -0.22],
-        ],
-        0.1,
-        0.09,
-        14,
-        12
-      ),
+  // Recolor coronary vessels in each of the 4 quadrants based on LAD, LCX, RCA stenosis
+  useEffect(() => {
+    if (!baseImg) return;
+
+    const halfW = Math.floor(baseImg.width / 2);
+    const halfH = Math.floor(baseImg.height / 2);
+    const quadrants = [
+      { sx: 0, sy: 0 },         // 0: Anterior
+      { sx: halfW, sy: 0 },     // 1: Left Lateral
+      { sx: 0, sy: halfH },     // 2: Posterior
+      { sx: halfW, sy: halfH }, // 3: Right Oblique
     ];
 
-    return { aortaArch, branch1, branch2, branch3, pulmonaryTrunk, pulmonaryLeft, svc, pulmVeins };
-  }, []);
+    const ladRGB = getStenosisRGB(vessels.LAD ?? 93);
+    const lcxRGB = getStenosisRGB(vessels.LCX ?? 50);
+    const rcaRGB = getStenosisRGB(vessels.RCA ?? 42);
 
-  const ladBranches = useMemo(
-    () => [
-      {
-        rStart: 0.042,
-        rEnd: 0.011,
-        points: [
-          [0.34, 0.96, 0.56],
-          [0.32, 0.52, 0.95],
-          [0.36, -0.05, 1.07],
-          [0.44, -0.68, 0.91],
-          [0.45, -1.22, 0.54],
-        ],
-      },
-      {
-        rStart: 0.026,
-        rEnd: 0.008,
-        points: [
-          [0.32, 0.55, 0.94],
-          [0.56, 0.25, 0.92],
-          [0.74, -0.18, 0.76],
-          [0.78, -0.62, 0.56],
-        ],
-      },
-      {
-        rStart: 0.022,
-        rEnd: 0.007,
-        points: [
-          [0.35, 0.12, 1.06],
-          [0.62, -0.22, 0.92],
-          [0.76, -0.68, 0.68],
-        ],
-      },
-      {
-        rStart: 0.019,
-        rEnd: 0.006,
-        points: [
-          [0.33, 0.35, 1.01],
-          [0.12, 0.02, 1.12],
-          [-0.04, -0.45, 1.02],
-        ],
-      },
-      {
-        rStart: 0.018,
-        rEnd: 0.006,
-        points: [
-          [0.41, -0.42, 1.01],
-          [0.24, -0.82, 0.85],
-          [0.16, -1.16, 0.62],
-        ],
-      },
-    ],
-    []
-  );
+    quadrants.forEach((q, qIdx) => {
+      const canvas = canvasRefs[qIdx].current;
+      if (!canvas) return;
+      canvas.width = halfW;
+      canvas.height = halfH;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.clearRect(0, 0, halfW, halfH);
+      ctx.drawImage(baseImg, q.sx, q.sy, halfW, halfH, 0, 0, halfW, halfH);
 
-  const lcxBranches = useMemo(
-    () => [
-      {
-        rStart: 0.036,
-        rEnd: 0.01,
-        points: [
-          [0.36, 0.92, 0.54],
-          [0.74, 0.76, 0.52],
-          [1.06, 0.44, 0.32],
-          [1.16, 0.05, 0.06],
-        ],
-      },
-      {
-        rStart: 0.025,
-        rEnd: 0.008,
-        points: [
-          [0.76, 0.74, 0.5],
-          [0.94, 0.28, 0.56],
-          [1.01, -0.25, 0.48],
-          [0.94, -0.78, 0.34],
-        ],
-      },
-      {
-        rStart: 0.02,
-        rEnd: 0.006,
-        points: [
-          [1.04, 0.42, 0.32],
-          [1.14, -0.08, 0.26],
-          [1.06, -0.58, 0.16],
-        ],
-      },
-    ],
-    []
-  );
+      // Clean out bottom-right corner sparkle watermark on quadrant 3
+      if (qIdx === 3 && halfW > 12 && halfH > 12) {
+        const bgSample = ctx.getImageData(12, halfH - 12, 1, 1).data;
+        ctx.fillStyle = `rgb(${bgSample[0]}, ${bgSample[1]}, ${bgSample[2]})`;
+        ctx.fillRect(Math.floor(halfW * 0.84), Math.floor(halfH * 0.86), Math.ceil(halfW * 0.16), Math.ceil(halfH * 0.14));
+      }
 
-  const rcaBranches = useMemo(
-    () => [
-      {
-        rStart: 0.038,
-        rEnd: 0.01,
-        points: [
-          [-0.24, 0.86, 0.64],
-          [-0.68, 0.64, 0.72],
-          [-0.98, 0.24, 0.64],
-          [-1.04, -0.28, 0.54],
-          [-0.86, -0.84, 0.42],
-        ],
-      },
-      {
-        rStart: 0.024,
-        rEnd: 0.007,
-        points: [
-          [-0.66, 0.62, 0.73],
-          [-0.52, 0.22, 0.95],
-          [-0.36, -0.26, 1.01],
-          [-0.22, -0.74, 0.88],
-        ],
-      },
-      {
-        rStart: 0.021,
-        rEnd: 0.006,
-        points: [
-          [-0.92, 0.32, 0.67],
-          [-0.78, -0.14, 0.84],
-          [-0.62, -0.64, 0.76],
-        ],
-      },
-      {
-        rStart: 0.018,
-        rEnd: 0.006,
-        points: [
-          [-0.54, 0.26, 0.94],
-          [-0.26, 0.04, 1.07],
-          [-0.08, -0.24, 1.08],
-        ],
-      },
-    ],
-    []
-  );
+      const imgData = ctx.getImageData(0, 0, halfW, halfH);
+      const data = imgData.data;
 
-  useFrame(({ clock }) => {
-    if (!heartRef.current) return;
-    const freq = (pulseRate || 72) / 60;
-    const phase = (clock.getElapsedTime() * freq) % 1;
-    const lub = Math.exp(-Math.pow((phase - 0.12) * 14, 2)) * 0.034;
-    const dub = Math.exp(-Math.pow((phase - 0.28) * 18, 2)) * 0.018;
-    const s = 1 + lub + dub;
-    heartRef.current.scale.set(s, s, s);
-  });
+      for (let y = 0; y < halfH; y++) {
+        const ny = y / halfH;
+        for (let x = 0; x < halfW; x++) {
+          const nx = x / halfW;
+          const idx = (y * halfW + x) * 4;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
 
-  const badgeStyle = (vessel, pct) => {
-    const active = selectedVessel === vessel;
+          // Detect coronary vessel pixels (bright warm yellow/orange/red vessels on myocardium)
+          const isWarmBright = r > 175 && g > 72 && r - b > 85 && ny > 0.34 && ny < 0.88;
+          const isYellowVessel = r > 165 && g > 115 && b < 115 && ny > 0.34 && ny < 0.88;
 
-    const border =
-      pct >= 75
-        ? 'border-rose-400/70 shadow-[0_0_16px_rgba(244,63,94,0.35)]'
-        : pct >= 45
-        ? 'border-amber-300/70 shadow-[0_0_14px_rgba(245,197,66,0.25)]'
-        : 'border-sky-400/70 shadow-[0_0_14px_rgba(56,189,248,0.25)]';
+          if (isWarmBright || isYellowVessel) {
+            // Smooth spatial blending between RCA (left), LAD (center-right), and LCX (far right)
+            let targetRGB = ladRGB;
+            if (qIdx === 2) {
+              // Posterior view: RCA dominates left/center-left, LCX dominates right
+              targetRGB = nx < 0.52 ? rcaRGB : lcxRGB;
+            } else {
+              // Anterior & Lateral views
+              if (nx < 0.47) {
+                targetRGB = rcaRGB;
+              } else if (nx > 0.67) {
+                targetRGB = lcxRGB;
+              } else {
+                targetRGB = ladRGB;
+              }
+            }
 
-    const text =
-      pct >= 75
-        ? 'text-rose-200'
-        : pct >= 45
-        ? 'text-amber-200'
-        : 'text-sky-200';
+            // Preserve original 3D shading and specular highlight intensity
+            const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 225;
+            const boost = Math.min(1.25, Math.max(0.55, lum * 1.15));
 
-    return `px-3 py-1 rounded-lg bg-slate-900/80 backdrop-blur-md border ${border} ${
-      active ? 'ring-2 ring-white/60 scale-105' : ''
-    } text-xs font-semibold tracking-wide cursor-pointer whitespace-nowrap transition-transform ${text}`;
+            data[idx] = Math.min(255, Math.round(targetRGB[0] * boost));
+            data[idx + 1] = Math.min(255, Math.round(targetRGB[1] * boost));
+            data[idx + 2] = Math.min(255, Math.round(targetRGB[2] * boost));
+          }
+        }
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+    });
+  }, [baseImg, vessels.LAD, vessels.LCX, vessels.RCA]);
+
+  // Determine active angle & smooth cross-fade between the 4 reconstructed views
+  const { primaryIdx, secondaryIdx, blendAlpha, localTiltY } = useMemo(() => {
+    const normYaw = ((yaw % 360) + 360) % 360;
+    const sector = normYaw / 90; // 0..4
+    const pIdx = Math.floor(sector) % 4;
+    const sIdx = (pIdx + 1) % 4;
+    const frac = sector - Math.floor(sector);
+    // Smoothly cross-fade near sector boundaries while adding subtle 3D parallax tilt
+    const alpha = frac > 0.65 ? (frac - 0.65) / 0.35 : 0;
+    const tilt = (frac - 0.5) * 18;
+    return { primaryIdx: pIdx, secondaryIdx: sIdx, blendAlpha: alpha, localTiltY: tilt };
+  }, [yaw]);
+
+  // Pointer drag-to-rotate handlers
+  const handlePointerDown = (e) => {
+    setIsDragging(true);
+    dragStart.current = { x: e.clientX, y: e.clientY, yaw, pitch };
   };
 
+  const handlePointerMove = (e) => {
+    if (!isDragging) return;
+    const dx = e.clientX - dragStart.current.x;
+    const dy = e.clientY - dragStart.current.y;
+    setYaw(dragStart.current.yaw + dx * 0.55);
+    setPitch(Math.max(-16, Math.min(16, dragStart.current.pitch - dy * 0.15)));
+  };
+
+  const handlePointerUp = () => setIsDragging(false);
+
+  const handleWheel = (e) => {
+    e.preventDefault();
+    setZoom((z) => Math.max(0.82, Math.min(1.55, z - e.deltaY * 0.0008)));
+  };
+
+  const beatDuration = `${(60 / Math.max(45, Math.min(160, pulseRate || 72))).toFixed(2)}s`;
+
+  // Callout positions tailored for Anterior vs rotated views
+  const calloutCoords =
+    primaryIdx === 2
+      ? {
+          RCA: { badge: 'left-[14%] top-[56%]', line: ['28%', '58%', '42%', '56%'] },
+          LAD: { badge: 'right-[14%] top-[44%]', line: ['72%', '46%', '58%', '50%'] },
+          LCX: { badge: 'right-[12%] top-[62%]', line: ['74%', '63%', '62%', '60%'] },
+        }
+      : {
+          RCA: { badge: 'left-[11%] top-[64%]', line: ['24%', '65%', '38%', '56%'] },
+          LAD: { badge: 'right-[12%] top-[39%]', line: ['76%', '41%', '60%', '46%'] },
+          LCX: { badge: 'right-[10%] top-[53%]', line: ['78%', '54%', '66%', '52%'] },
+        };
+
   return (
-    <group ref={heartRef} position={[0, -0.18, 0]} rotation={[0.06, -0.14, 0]}>
-      {/* Sculpted Myocardium */}
-      <mesh geometry={myocardiumGeo}>
-        <meshStandardMaterial
-          color="#a83245"
-          bumpMap={bumpMap}
-          bumpScale={0.035}
-          roughness={0.65}
-        />
-      </mesh>
+    <div
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerLeave={handlePointerUp}
+      onWheel={handleWheel}
+      className="relative w-full h-full flex items-center justify-center select-none overflow-hidden cursor-grab active:cursor-grabbing"
+      style={{ perspective: '1100px' }}
+    >
+      <style>{`
+        @keyframes cardiacLubDub {
+          0%, 100% { transform: scale(1); }
+          14% { transform: scale(1.028); }
+          28% { transform: scale(1.006); }
+          40% { transform: scale(1.016); }
+          55% { transform: scale(1); }
+        }
+      `}</style>
 
-      {/* Right & Left Atrial Auricles */}
-      <mesh position={[-0.78, 0.72, 0.18]} scale={[0.46, 0.56, 0.44]}>
-        <sphereGeometry args={[1, 32, 32]} />
-        <meshStandardMaterial color="#a83245" roughness={0.65} />
-      </mesh>
+      {/* Top Angle Selector Pills */}
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/75 backdrop-blur-md border border-sky-400/25">
+        {VIEW_LABELS.map((label, idx) => (
+          <button
+            key={label}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setYaw(idx * 90);
+              setPitch(0);
+            }}
+            className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors ${
+              primaryIdx === idx
+                ? 'bg-sky-500/30 text-sky-200 border border-sky-400/50'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {label.replace(' View', '')}
+          </button>
+        ))}
+      </div>
 
-      <mesh position={[0.64, 0.84, -0.02]} scale={[0.38, 0.42, 0.36]}>
-        <sphereGeometry args={[1, 32, 32]} />
-        <meshStandardMaterial color="#a83245" roughness={0.65} />
-      </mesh>
-
-      {/* Aortic Arch & Superior Branches */}
-      {[
-        greatVessels.aortaArch,
-        greatVessels.branch1,
-        greatVessels.branch2,
-        greatVessels.branch3,
-        ...greatVessels.pulmVeins,
-      ].map((geo, i) => (
-        <mesh key={`art-${i}`} geometry={geo}>
-          <meshStandardMaterial color="#b52b35" roughness={0.35} />
-        </mesh>
-      ))}
-
-      {/* Pulmonary Trunk & Superior Vena Cava */}
-      {[
-        greatVessels.pulmonaryTrunk,
-        greatVessels.pulmonaryLeft,
-        greatVessels.svc,
-      ].map((geo, i) => (
-        <mesh key={`ven-${i}`} geometry={geo}>
-          <meshStandardMaterial color="#397da8" roughness={0.35} />
-        </mesh>
-      ))}
-
-      {/* Branching Coronary Artery Networks */}
-      <VesselBranchNetwork
-        branches={ladBranches}
-        pct={vessels.LAD}
-        isSelected={selectedVessel === 'LAD'}
-        onClick={() => onSelectVessel('LAD')}
-      />
-      <VesselBranchNetwork
-        branches={lcxBranches}
-        pct={vessels.LCX}
-        isSelected={selectedVessel === 'LCX'}
-        onClick={() => onSelectVessel('LCX')}
-      />
-      <VesselBranchNetwork
-        branches={rcaBranches}
-        pct={vessels.RCA}
-        isSelected={selectedVessel === 'RCA'}
-        onClick={() => onSelectVessel('RCA')}
-      />
-
-      {/* Pointer Leader Lines */}
-      <Line
-        points={[[0.34, 0.72, 0.78], [1.22, 0.94, 0.65]]}
-        color="#e2e8f0"
-        lineWidth={1}
-        transparent
-        opacity={0.75}
-      />
-      <Line
-        points={[[0.98, 0.34, 0.44], [1.36, 0.34, 0.44]]}
-        color="#e2e8f0"
-        lineWidth={1}
-        transparent
-        opacity={0.75}
-      />
-      <Line
-        points={[[-0.84, -0.34, 0.64], [-1.34, -0.52, 0.64]]}
-        color="#e2e8f0"
-        lineWidth={1}
-        transparent
-        opacity={0.75}
-      />
-
-      {/* Floating Glass Vessel Callouts */}
-      <Html position={[1.26, 0.95, 0.65]} center distanceFactor={6}>
+      {/* 3D Interactive Heart Stage */}
+      <div
+        className="relative w-[360px] h-[440px] sm:w-[410px] sm:h-[500px] flex items-center justify-center transition-transform duration-75"
+        style={{
+          transform: `scale(${zoom}) rotateX(${pitch}deg) rotateY(${localTiltY}deg)`,
+          transformStyle: 'preserve-3d',
+        }}
+      >
         <div
-          onClick={() => onSelectVessel('LAD')}
-          className={badgeStyle('LAD', vessels.LAD)}
+          className="relative w-full h-full flex items-center justify-center"
+          style={{ animation: `cardiacLubDub ${beatDuration} infinite ease-in-out` }}
         >
-          LAD {vessels.LAD}%
+          {[0, 1, 2, 3].map((idx) => {
+            let opacity = 0;
+            if (idx === primaryIdx) opacity = 1 - blendAlpha;
+            else if (idx === secondaryIdx) opacity = blendAlpha;
+
+            return (
+              <canvas
+                key={idx}
+                ref={canvasRefs[idx]}
+                className="absolute inset-0 w-full h-full object-contain rounded-2xl transition-opacity duration-75"
+                style={{
+                  opacity,
+                  WebkitMaskImage:
+                    'radial-gradient(ellipse 68% 74% at 50% 50%, #000 62%, transparent 96%)',
+                  maskImage:
+                    'radial-gradient(ellipse 68% 74% at 50% 50%, #000 62%, transparent 96%)',
+                }}
+              />
+            );
+})}
+{/* Pointer Leader Lines */}
+          <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none">
+            {(['RCA', 'LAD', 'LCX']).map((v) => {
+              const [x1, y1, x2, y2] = calloutCoords[v].line;
+              return (
+                <line
+                  key={v}
+                  x1={parseFloat(x1)}
+                  y1={parseFloat(y1)}
+                  x2={parseFloat(x2)}
+                  y2={parseFloat(y2)}
+                  stroke="rgba(148, 163, 184, 0.8)"
+                  strokeWidth="0.35"
+                  strokeDasharray="1.2 0.8"
+                />
+              );
+            })}
+          </svg>
+
+          {/* Interactive Vessel Stenosis Badges */}
+          {(['LAD', 'LCX', 'RCA']).map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectVessel(v);
+              }}
+              className={`absolute ${calloutCoords[v].badge} ${getBadgeStyle(
+                v,
+                vessels[v] ?? 0,
+                selectedVessel
+              )}`}
+            >
+              {v} {vessels[v] ?? 0}%
+            </button>
+          ))}
+
+          {/* Bottom Interactive Hint Pill */}
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-slate-500/40 bg-slate-900/80 px-3 py-1.5 text-[10px] text-slate-200 backdrop-blur-md whitespace-nowrap">
+            Drag to rotate – scroll to zoom – click a vessel to inspect it
+          </div>
         </div>
-      </Html>
-
-      <Html position={[1.4, 0.34, 0.44]} center distanceFactor={6}>
-        <div
-          onClick={() => onSelectVessel('LCX')}
-          className={badgeStyle('LCX', vessels.LCX)}
-        >
-          LCX {vessels.LCX}%
-        </div>
-      </Html>
-
-      <Html position={[-1.38, -0.53, 0.64]} center distanceFactor={6}>
-        <div
-          onClick={() => onSelectVessel('RCA')}
-          className={badgeStyle('RCA', vessels.RCA)}
-        >
-          RCA {vessels.RCA}%
-        </div>
-      </Html>
-    </group>
-  );
-}
-
-export default function CardiacMesh({
-  vessels,
-  pulseRate,
-  selectedVessel,
-  onSelectVessel,
-}) {
-  return (
-    <Canvas camera={{ position: [0, 0.22, 4.9], fov: 40 }} dpr={[1, 2]}>
-      <ambientLight intensity={0.5} />
-
-      <directionalLight
-        position={[3.5, 5, 4.5]}
-        intensity={1.9}
-        color="#fff5f5"
-      />
-      <directionalLight
-        position={[-4, 2.5, 3]}
-        intensity={1.15}
-        color="#7dd3fc"
-      />
-      <pointLight
-        position={[0, -3.5, 3]}
-        intensity={0.85}
-        color="#38bdf8"
-      />
-      <pointLight
-        position={[0, 1.5, -3.5]}
-        intensity={0.7}
-        color="#60a5fa"
-      />
-
-      <AnatomicalHeart
-        vessels={vessels}
-        pulseRate={pulseRate}
-        selectedVessel={selectedVessel}
-        onSelectVessel={onSelectVessel}
-      />
-
-      <OrbitControls
-        enablePan={false}
-        minDistance={3.1}
-        maxDistance={7.2}
-        minPolarAngle={Math.PI / 4}
-        maxPolarAngle={(3 * Math.PI) / 4}
-      />
-
-      <Html fullscreen>
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 rounded-full bg-slate-900/80 px-4 py-2 text-xs text-white">
-          Drag to rotate – scroll to zoom – click a vessel to inspect it
-        </div>
-      </Html>
-    </Canvas>
+      </div>
+    </div>
   );
 }
