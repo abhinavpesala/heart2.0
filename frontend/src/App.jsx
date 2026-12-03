@@ -22,9 +22,9 @@ const INITIAL_PATIENT = {
   'EX-Smoker': 0,
   FH: 0,
   DLP: 0,
-  'Typical Chest Pain': 1,
+  'Typical Chest Pain': 0,
   Atypical: 'N',
-  Nonanginal: 'N',
+  Nonanginal: 'Y',
   Dyspnea: 'N',
   'Function Class': 0,
   'Q Wave': 0,
@@ -49,7 +49,12 @@ export default function App() {
   const [openSection, setOpenSection] = useState('clinical');
   const [selectedVessel, setSelectedVessel] = useState(null);
   const [result, setResult] = useState({
-    overall_cad: { probability: 97.0, is_high_risk: true, automated_allowed: true, confidence_pct: 97 },
+    overall_cad: {
+      probability: 97.0,
+      is_high_risk: true,
+      automated_allowed: true,
+      confidence_pct: 97,
+    },
     vessels: { LAD: 93, LCX: 50, RCA: 42 },
     safety: [
       { signal: 'Probability', value: '97%', pass: true },
@@ -60,9 +65,8 @@ export default function App() {
       { signal: 'Pairwise disagreement', value: '0.000', pass: true },
     ],
     shap_drivers: [
-      { feature: 'Typical Chest Pain', value: '1', pp: 12.7 },
-      { feature: 'Nonanginal', value: 'N', pp: 2.1 },
-      { feature: 'Atypical', value: 'N', pp: 1.8 },
+      { feature: 'Typical Chest Pain', value: '0', pp: -4.2 },
+      { feature: 'Nonanginal', value: 'Y', pp: -2.1 },
       { feature: 'EF-TTE', value: '50', pp: 1.5 },
       { feature: 'Age', value: '58', pp: 1.4 },
       { feature: 'HTN', value: '1', pp: 1.3 },
@@ -102,28 +106,6 @@ export default function App() {
     setPatient((prev) => ({ ...prev, [key]: value }));
   };
 
-  const activeChestPain =
-    patient['Typical Chest Pain'] === 1
-      ? 'typical'
-      : patient.Atypical === 'Y'
-      ? 'atypical'
-      : patient.Nonanginal === 'Y'
-      ? 'nonanginal'
-      : patient.Dyspnea === 'Y'
-      ? 'dyspnea'
-      : 'none';
-
-  const toggleChestPain = (type) => {
-    const nextType = activeChestPain === type ? 'none' : type;
-    setPatient((prev) => ({
-      ...prev,
-      'Typical Chest Pain': nextType === 'typical' ? 1 : 0,
-      Atypical: nextType === 'atypical' ? 'Y' : 'N',
-      Nonanginal: nextType === 'nonanginal' ? 'Y' : 'N',
-      Dyspnea: nextType === 'dyspnea' ? 'Y' : 'N',
-    }));
-  };
-
   return (
     <main className="h-screen w-screen grid grid-cols-12 gap-4 p-4 overflow-hidden select-none">
       {/* LEFT PANEL */}
@@ -132,7 +114,9 @@ export default function App() {
           <div className="flex items-center gap-2">
             <Activity className="w-5 h-5 text-sky-400" />
             <div>
-              <h1 className="font-semibold text-base tracking-tight text-white leading-tight">Cardiac Risk Engine</h1>
+              <h1 className="font-semibold text-base tracking-tight text-white leading-tight">
+                Cardiac Risk Engine
+              </h1>
               <span className="text-[10px] text-sky-300/80">
                 {apiStatus === 'live'
                   ? '● Live ML Engine Connected'
@@ -157,11 +141,16 @@ export default function App() {
           {/* Clinical & History */}
           <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
             <button
+              type="button"
               onClick={() => setOpenSection(openSection === 'clinical' ? '' : 'clinical')}
               className="w-full px-3 py-2.5 flex items-center justify-between font-medium text-slate-100 bg-sky-950/40"
             >
               <span>Clinical &amp; History</span>
-              {openSection === 'clinical' ? <ChevronDown className="w-4 h-4 text-sky-400" /> : <ChevronRight className="w-4 h-4" />}
+              {openSection === 'clinical' ? (
+                <ChevronDown className="w-4 h-4 text-sky-400" />
+              ) : (
+                <ChevronRight className="w-4 h-4" />
+              )}
             </button>
 
             {openSection === 'clinical' && (
@@ -191,7 +180,9 @@ export default function App() {
 
                 <div>
                   <label className="block text-slate-400 mb-1">Body mass index (kg/m&sup2;)</label>
-                  <div className="px-2.5 py-1.5 rounded-lg glass-input text-sky-300 font-medium">{bmi}</div>
+                  <div className="px-2.5 py-1.5 rounded-lg glass-input text-sky-300 font-medium">
+                    {bmi}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -215,6 +206,7 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Risk Factors Checkboxes */}
                 <div className="space-y-1.5 pt-1">
                   {[
                     ['DM', 'Diabetes mellitus'],
@@ -229,27 +221,27 @@ export default function App() {
                         type="checkbox"
                         checked={patient[key] === 1}
                         onChange={(e) => updateField(key, e.target.checked ? 1 : 0)}
-                        className="accent-sky-400 rounded"
+                        className="accent-sky-400 rounded cursor-pointer"
                       />
                       {label}
                     </label>
                   ))}
                 </div>
 
-                {/* Exclusive Toggleable Symptoms (Click again to turn off) */}
-                <div className="space-y-1.5 pt-1 border-t border-sky-400/15">
+                {/* Chest Pain & Symptom Checkboxes */}
+                <div className="space-y-1.5 pt-1.5 border-t border-sky-400/15">
                   {[
-                    ['typical', 'Typical chest pain'],
-                    ['atypical', 'Atypical chest pain'],
-                    ['nonanginal', 'Non-anginal chest pain'],
-                    ['dyspnea', 'Dyspnea'],
-                  ].map(([val, label]) => (
-                    <label key={val} className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                    { key: 'Typical Chest Pain', label: 'Typical chest pain', onVal: 1, offVal: 0 },
+                    { key: 'Atypical', label: 'Atypical chest pain', onVal: 'Y', offVal: 'N' },
+                    { key: 'Nonanginal', label: 'Non-anginal chest pain', onVal: 'Y', offVal: 'N' },
+                    { key: 'Dyspnea', label: 'Dyspnea', onVal: 'Y', offVal: 'N' },
+                  ].map(({ key, label, onVal, offVal }) => (
+                    <label key={key} className="flex items-center gap-2 text-slate-200 cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={activeChestPain === val}
-                        onChange={() => toggleChestPain(val)}
-                        className="accent-sky-400 rounded-full cursor-pointer"
+                        checked={patient[key] === onVal}
+                        onChange={(e) => updateField(key, e.target.checked ? onVal : offVal)}
+                        className="accent-sky-400 rounded cursor-pointer"
                       />
                       {label}
                     </label>
@@ -257,13 +249,15 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-slate-400 mb-1">Functional class (NYHA I&ndash;IV)</label>
+                  <label className="block text-slate-400 mb-1">
+                    Functional class (NYHA I&ndash;IV)
+                  </label>
                   <select
                     value={patient['Function Class']}
                     onChange={(e) => updateField('Function Class', Number(e.target.value))}
                     className="w-full px-2 py-1.5 rounded-lg glass-input"
                   >
-                    <option value={0}>0 — Asymptomatic</option>
+                    <option value={0}>0 &mdash; Asymptomatic</option>
                     <option value={1}>Class I</option>
                     <option value={2}>Class II</option>
                     <option value={3}>Class III</option>
@@ -277,22 +271,27 @@ export default function App() {
           {/* ECG Findings */}
           <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
             <button
+              type="button"
               onClick={() => setOpenSection(openSection === 'ecg' ? '' : 'ecg')}
               className="w-full px-3 py-2.5 flex items-center justify-between font-medium text-slate-200"
             >
               ECG findings
-              {openSection === 'ecg' ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+              {openSection === 'ecg' ? (
+                <ChevronDown className="w-4 h-4 text-sky-400" />
+              ) : (
+                <ChevronRight className="w-4 h-4" />
+              )}
             </button>
             {openSection === 'ecg' && (
               <div className="p-3 space-y-2">
                 {['Q Wave', 'St Elevation', 'St Depression', 'Tinversion'].map((col) => (
-                  <label key={col} className="flex items-center justify-between gap-2 text-slate-300">
+                  <label key={col} className="flex items-center justify-between gap-2 text-slate-200">
                     <span>{col}</span>
                     <input
                       type="checkbox"
                       checked={patient[col] === 1}
                       onChange={(e) => updateField(col, e.target.checked ? 1 : 0)}
-                      className="accent-sky-400"
+                      className="accent-sky-400 rounded"
                     />
                   </label>
                 ))}
@@ -303,14 +302,19 @@ export default function App() {
           {/* Laboratory */}
           <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
             <button
+              type="button"
               onClick={() => setOpenSection(openSection === 'lab' ? '' : 'lab')}
               className="w-full px-3 py-2.5 flex items-center justify-between font-medium text-slate-200"
             >
               Laboratory
-              {openSection === 'lab' ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+              {openSection === 'lab' ? (
+                <ChevronDown className="w-4 h-4 text-sky-400" />
+              ) : (
+                <ChevronRight className="w-4 h-4" />
+              )}
             </button>
             {openSection === 'lab' && (
-              <div className="p-3 grid grid-cols-2 gap-2.5">
+              <div className="p-3 grid grid-cols-2 gap-2">
                 {['FBS', 'LDL', 'HDL', 'TG', 'Neut', 'Lymph'].map((col) => (
                   <label key={col} className="block text-slate-400">
                     {col}
@@ -329,25 +333,30 @@ export default function App() {
           {/* Echocardiography */}
           <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
             <button
+              type="button"
               onClick={() => setOpenSection(openSection === 'echo' ? '' : 'echo')}
               className="w-full px-3 py-2.5 flex items-center justify-between font-medium text-slate-200"
             >
               Echocardiography
-              {openSection === 'echo' ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+              {openSection === 'echo' ? (
+                <ChevronDown className="w-4 h-4 text-sky-400" />
+              ) : (
+                <ChevronRight className="w-4 h-4" />
+              )}
             </button>
             {openSection === 'echo' && (
-              <div className="p-3 space-y-3">
-                <div>
-                  <label className="block text-slate-400 mb-1">Ejection Fraction (EF-TTE %)</label>
+              <div className="p-3 space-y-2">
+                <label className="block text-slate-400">
+                  Ejection Fraction (EF-TTE %)
                   <input
                     type="number"
                     value={patient['EF-TTE']}
                     onChange={(e) => updateField('EF-TTE', Number(e.target.value))}
                     className="w-full px-2 py-1 rounded glass-input"
                   />
-                </div>
-                <div>
-                  <label className="block text-slate-400 mb-1">Regional Wall Motion Abnormality</label>
+                </label>
+                <label className="block text-slate-400">
+                  Regional Wall Motion Abnormality
                   <select
                     value={patient['Region RWMA']}
                     onChange={(e) => updateField('Region RWMA', Number(e.target.value))}
@@ -358,7 +367,7 @@ export default function App() {
                     <option value={2}>2 — Moderate</option>
                     <option value={3}>3 — Severe</option>
                   </select>
-                </div>
+                </label>
               </div>
             )}
           </div>
@@ -366,15 +375,23 @@ export default function App() {
       </aside>
 
       {/* CENTER PANEL */}
-      <section className="col-span-6 glass-panel rounded-2xl overflow-hidden">
-        <CardiacMesh />
+      <section className="col-span-5 glass-panel rounded-2xl overflow-hidden relative">
+        <div className="absolute top-4 left-4 z-10">
+          <h2 className="text-sm font-semibold text-white">3D Cardiac Visualization</h2>
+          <p className="text-xs text-slate-400">Select an artery to inspect its predicted status</p>
+        </div>
+        <div className="w-full h-full">
+          <CardiacMesh />
+        </div>
       </section>
 
       {/* RIGHT PANEL */}
-      <aside className="col-span-3 space-y-3 overflow-y-auto">
-        {/* Card 1 */}
-        <section className="glass-panel rounded-2xl p-4 space-y-3">
-          <h2 className="font-semibold text-sm">Overall CAD</h2>
+      <aside className="col-span-4 glass-panel rounded-2xl p-4 overflow-y-auto space-y-4">
+        <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
+          <div className="flex items-center gap-2 mb-3">
+            <span className="text-sky-400 font-bold">1</span>
+            <h2 className="text-sm font-semibold text-white">Overall CAD</h2>
+          </div>
           <div
             className={`w-full py-2 rounded-full text-center font-semibold text-sm border ${
               result.overall_cad?.is_high_risk
@@ -385,89 +402,123 @@ export default function App() {
             {result.overall_cad?.is_high_risk ? 'High risk' : 'Low risk'} ·{' '}
             {result.overall_cad?.probability ?? '—'}%
           </div>
-          <p className="text-xs text-slate-300">
+          <p className="text-xs text-slate-300 mt-2">
             {result.overall_cad?.automated_allowed
               ? `Automated decision allowed (${result.overall_cad?.confidence_pct ?? '—'}% confidence)`
               : 'Defer to cardiologist (borderline uncertainty)'}
           </p>
-        </section>
-
-        {/* Card 2 */}
-        <section className="glass-panel rounded-2xl p-4 space-y-3">
-          <h2 className="font-semibold text-sm">Vessel-specific stenosis probability</h2>
-          {Object.entries(result.vessels || {}).map(([vessel, pct]) => {
-            const barColor = pct >= 75 ? 'bg-rose-500' : pct >= 45 ? 'bg-amber-400' : 'bg-sky-400';
-            return (
-              <div
-                key={vessel}
-                onClick={() => setSelectedVessel(vessel)}
-                className={`flex items-center gap-3 p-1 rounded cursor-pointer ${
-                  selectedVessel === vessel ? 'bg-sky-400/15' : ''
-                }`}
-              >
-                <span className="w-10 text-xs">{vessel}</span>
-                <div className="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${barColor}`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-                <span className="w-10 text-right text-xs">{pct}%</span>
-              </div>
-            );
-          })}
-        </section>
-
-        {/* Card 3 */}
-        <section className="glass-panel rounded-2xl p-4 space-y-3">
-          <h2 className="font-semibold text-sm">Prediction safety / uncertainty</h2>
-          <p className="text-[10px] text-slate-400">3-Stage Mondrian Conformal Cascade</p>
-          {(result.safety || []).map((row, index) => (
-            <div key={`${row.signal}-${index}`} className="flex items-center justify-between gap-2 text-xs">
-              <span>{row.signal}</span>
-              <span>{row.value}</span>
-              <span
-                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                  row.pass
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                    : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
-                }`}
-              >
-                {row.pass ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
-                {row.pass ? 'PASS' : 'DEFER'}
-              </span>
-            </div>
-          ))}
-        </section>
-
-        {/* Card 4 */}
-        <section className="glass-panel rounded-2xl p-4 space-y-3">
-          <h2 className="font-semibold text-sm">Why: Overall CAD (TreeSHAP)</h2>
-          <p className="text-[10px] text-slate-400">
-            Bars show how much each measurement pushed the estimate up or down.
+          <p className="text-[10px] text-slate-500 mt-2">
+            Prototype output only; not a clinical diagnosis or a substitute for medical assessment.
           </p>
-          {(result.shap_drivers || []).slice(0, 6).map((item) => {
-            const widthPct = Math.min(100, Math.abs(item.pp) * 7.5);
-            const isPos = item.pp >= 0;
-            return (
-              <div key={item.feature} className="grid grid-cols-5 gap-2 items-center text-xs">
-                <span className="col-span-2 truncate">{item.feature}</span>
-                <div className="col-span-2 h-2 rounded-full bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full ${isPos ? 'bg-rose-500' : 'bg-sky-400'}`}
-                    style={{ width: `${widthPct}%` }}
-                  />
-                </div>
-                <span
-                  className={`text-right font-mono text-[11px] ${
-                    isPos ? 'text-rose-300' : 'text-sky-300'
+        </section>
+
+        <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
+          <div className="flex items-center gap-2 mb-3">
+            <span className="text-sky-400 font-bold">2</span>
+            <h2 className="text-sm font-semibold text-white">Vessel-specific stenosis probability</h2>
+          </div>
+          <div className="space-y-2">
+            {Object.entries(result.vessels || {}).map(([vessel, probability]) => {
+              const pct = Math.max(0, Math.min(100, Number(probability) || 0));
+              const barColor =
+                pct >= 75 ? 'bg-rose-500' : pct >= 45 ? 'bg-amber-400' : 'bg-sky-400';
+              return (
+                <button
+                  type="button"
+                  key={vessel}
+                  onClick={() => setSelectedVessel(vessel)}
+                  className={`w-full flex items-center gap-3 p-1.5 rounded text-left ${
+                    selectedVessel === vessel ? 'bg-sky-400/15' : ''
                   }`}
                 >
-                  {isPos ? '+' : ''}{item.pp} pp
+                  <span className="w-10 text-xs font-semibold text-slate-200">{vessel}</span>
+                  <span className="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <span
+                      className={`block h-full rounded-full transition-all duration-300 ${barColor}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </span>
+                  <span className="w-10 text-right text-xs text-slate-300">{pct}%</span>
+                </button>
+              );
+            })}
+          </div>
+          {selectedVessel && (
+            <p className="text-xs text-sky-300 mt-2">Selected artery: {selectedVessel}</p>
+          )}
+        </section>
+
+        <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-sky-400 font-bold">3</span>
+            <h2 className="text-sm font-semibold text-white">Prediction safety / uncertainty</h2>
+          </div>
+          <p className="text-[10px] text-slate-400 mb-3">3-Stage Mondrian Conformal Cascade</p>
+          <div className="space-y-2">
+            {(result.safety || []).map((row, index) => (
+              <div
+                key={`${row.signal}-${index}`}
+                className="flex items-center justify-between gap-2 text-xs"
+              >
+                <span className="text-slate-300">{row.signal}</span>
+                <span className="text-slate-200 font-mono">{row.value}</span>
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                    row.pass
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                      : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                  }`}
+                >
+                  {row.pass ? (
+                    <CheckCircle2 className="w-3 h-3" />
+                  ) : (
+                    <XCircle className="w-3 h-3" />
+                  )}
+                  {row.pass ? 'PASS' : 'DEFER'}
                 </span>
               </div>
-            );
-          })}
+            ))}
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-sky-400 font-bold">4</span>
+            <h2 className="text-sm font-semibold text-white">Why: Overall CAD (TreeSHAP)</h2>
+          </div>
+          <p className="text-[10px] text-slate-400 mb-3">
+            Bars show how much each measurement pushed the estimate up or down.
+          </p>
+          <div className="space-y-2">
+            {(result.shap_drivers || []).slice(0, 6).map((item, index) => {
+              const widthPct = Math.min(100, Math.abs(Number(item.pp) || 0) * 7.5);
+              const isPositive = Number(item.pp) >= 0;
+              return (
+                <div
+                  key={`${item.feature}-${index}`}
+                  className="grid grid-cols-5 gap-2 items-center text-xs"
+                >
+                  <span className="col-span-2 text-slate-300 truncate">{item.feature}</span>
+                  <span className="col-span-2 h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <span
+                      className={`block h-full rounded-full ${
+                        isPositive ? 'bg-rose-500' : 'bg-sky-400'
+                      }`}
+                      style={{ width: `${widthPct}%` }}
+                    />
+                  </span>
+                  <span
+                    className={`text-right font-mono text-[11px] ${
+                      isPositive ? 'text-rose-300' : 'text-sky-300'
+                    }`}
+                  >
+                    {isPositive ? '+' : ''}
+                    {Number(item.pp).toFixed(1)} pp
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         </section>
       </aside>
     </main>
