@@ -1,0 +1,15 @@
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+catboost_info/
+
+# React / Node dependencies & build output
+frontend/node_modules/
+frontend/dist/
+.env
+.env.local
+
+# Keep your trained production model tracked!
+!backend/models/cad_clinical_cascade_bundle.joblib
