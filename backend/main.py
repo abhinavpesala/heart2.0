@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 import joblib
 import numpy as np
 import pandas as pd
@@ -66,6 +67,10 @@ def add_cardiology_features(df_in: pd.DataFrame) -> pd.DataFrame:
         d["ECG_Ischemia_Burden"] = d[ecg_cols].sum(axis=1)
     return d
 
+
+# Register Kaggle __main__ classes so joblib.load() finds them under uvicorn
+sys.modules["__main__"].TemperatureScaler = TemperatureScaler
+sys.modules["__main__"].ClinicalSafetyCascade = ClinicalSafetyCascade
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "cad_clinical_cascade_bundle.joblib"
 bundle = joblib.load(MODEL_PATH)
