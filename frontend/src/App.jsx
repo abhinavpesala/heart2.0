@@ -94,14 +94,16 @@ export default function App() {
   };
 
   const setChestPain = (type) => {
+    const nextType = activeChestPain === type ? 'none' : type;
     setPatient((prev) => ({
       ...prev,
-      'Typical Chest Pain': type === 'typical' ? 1 : 0,
-      Atypical: type === 'atypical' ? 'Y' : 'N',
-      Nonanginal: type === 'nonanginal' ? 'Y' : 'N',
-      Dyspnea: type === 'dyspnea' ? 'Y' : 'N',
+      'Typical Chest Pain': nextType === 'typical' ? 1 : 0,
+      Atypical: nextType === 'atypical' ? 'Y' : 'N',
+      Nonanginal: nextType === 'nonanginal' ? 'Y' : 'N',
+      Dyspnea: nextType === 'dyspnea' ? 'Y' : 'N',
     }));
   };
+
 
   const activeChestPain =
     patient['Typical Chest Pain'] === 1
@@ -195,27 +197,27 @@ export default function App() {
                     />
                   </div>
                 </div>
-
-                <div className="space-y-1.5 pt-1">
+                <div className="space-y-1.5 pt-1 border-t border-sky-400/15">
                   {[
-                    ['DM', 'Diabetes mellitus'],
-                    ['HTN', 'Hypertension'],
-                    ['Current Smoker', 'Current smoker'],
-                    ['EX-Smoker', 'Ex-smoker'],
-                    ['FH', 'Family history of CAD'],
-                    ['DLP', 'Dyslipidemia'],
-                  ].map(([key, label]) => (
-                    <label key={key} className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                    ['typical', 'Typical chest pain'],
+                    ['atypical', 'Atypical chest pain'],
+                    ['nonanginal', 'Non-anginal chest pain'],
+                    ['dyspnea', 'Dyspnea'],
+                  ].map(([val, label]) => (
+                    <label key={val} className="flex items-center gap-2 text-slate-200 cursor-pointer">
                       <input
-                        type="checkbox"
-                        checked={patient[key] === 1}
-                        onChange={(e) => updateField(key, e.target.checked ? 1 : 0)}
-                        className="accent-sky-400 rounded"
+                        type="radio"
+                        name="chestPain"
+                        checked={activeChestPain === val}
+                        onChange={() => {}}
+                        onClick={() => setChestPain(val)}
+                        className="accent-sky-400 cursor-pointer"
                       />
                       {label}
                     </label>
                   ))}
                 </div>
+
 
                 <div className="space-y-1.5 pt-1 border-t border-sky-400/15">
                   {[
