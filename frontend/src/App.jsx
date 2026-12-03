@@ -4,10 +4,11 @@ import CardiacMesh from './components/CardiacMesh';
 
 const ENV_API = import.meta.env.VITE_API_URL;
 const RAW_API =
-  ENV_API && ENV_API !== 'https://cardiac-risk-api-e4zx.onrender.com/' && ENV_API !== 'onrender.com'
+  ENV_API && ENV_API !== 'https://onrender.com' && ENV_API !== 'onrender.com'
     ? ENV_API
-    : 'https://onrender.com';
-const API_BASE = RAW_API.startsWith('http') ? RAW_API : `https://${RAW_API}`;
+    : 'https://cardiac-risk-api-e4zx.onrender.com';
+const API_BASE = (RAW_API.startsWith('http') ? RAW_API : `https://${RAW_API}`).replace(/\/+$/, '');
+
 
 const INITIAL_PATIENT = {
   Age: 58,
