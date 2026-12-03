@@ -192,9 +192,9 @@ function VesselCallouts({ vessels, selectedVessel, onSelectVessel }) {
 }
 
 function RealGLBHeart({ vessels, xrayMode, showLabels, selectedVessel, onSelectVessel }) {
-  const { scene } = useGLTF('/heart.glb');
+  const { scene } = useGLTF('/VH_M_Heart.glb');
 
-  const clonedScene = useMemo(() => {
+  const { clonedScene, normalizedScale } = useMemo(() => {
     const clone = scene.clone(true);
     clone.traverse((child) => {
       if (!child.isMesh) return;
@@ -222,13 +222,21 @@ function RealGLBHeart({ vessels, xrayMode, showLabels, selectedVessel, onSelectV
         child.material.depthWrite = !xrayMode;
       }
     });
-    return clone;
+
+    // Auto-scale NIH Visible Human millimeter/meter units to fit comfortably inside the 3D stage
+    const box = new THREE.Box3().setFromObject(clone);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const maxDim = Math.max(size.x, size.y, size.z) || 1;
+    const scale = 2.6 / maxDim;
+
+    return { clonedScene: clone, normalizedScale: scale };
   }, [scene, vessels.LAD, vessels.LCX, vessels.RCA, xrayMode]);
 
   return (
     <group>
       <Center>
-        <primitive object={clonedScene} scale={2.4} />
+        <primitive object={clonedScene} scale={normalizedScale} />
       </Center>
       <CoronaryOverlayTrees
         vessels={vessels}
@@ -266,7 +274,7 @@ export default function CardiacMesh({ vessels, pulseRate, selectedVessel, onSele
   const [hasGLB, setHasGLB] = useState(false);
 
   useEffect(() => {
-    fetch('/heart.glb', { method: 'HEAD' })
+    fetch('/VH_M_Heart.glb', { method: 'HEAD' })
       .then((res) =>
         setHasGLB(res.ok && !(res.headers.get('content-type') || '').includes('text/html'))
       )
@@ -275,9 +283,9 @@ export default function CardiacMesh({ vessels, pulseRate, selectedVessel, onSele
 
   return (
     <div className="w-full h-full relative">
+     
       {/* Top MSD-Style Viewer Controls */}
       <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/80 backdrop-blur-md border border-sky-400/25 text-[11px]">
-
         <button
           type="button"
           onClick={() => setXrayMode((v) => !v)}
@@ -289,10 +297,26 @@ export default function CardiacMesh({ vessels, pulseRate, selectedVessel, onSele
         >
           {xrayMode ? 'X-Ray Muscle: ON' : 'X-Ray Muscle: OFF'}
         </button>
+
         <span className="text-slate-600">|</span>
+
+        <button
+          type="button"
+          onClick={() => setShowLabels((v) => !v)}
+          className={`px-2.5 py-0.5 rounded-full font-medium transition-colors ${
+            showLabels
+              ? 'bg-sky-500/30 text-sky-200 border border-sky-400/50'
+              : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          {showLabels ? 'Labels: ON' : 'Labels: OFF'}
+        </button>
       </div>
 
-      <Canvas camera={{ position: [0, 0.15, 4.6], fov: 40 }} dpr={[1, 2]}>
+      <Canvas
+        camera={{ position: [0, 0.15, 4.6], fov: 40 }}
+        dpr={[1, 2]}
+      >
         <ambientLight intensity={0.6} />
 
         <directionalLight
@@ -354,10 +378,8 @@ export default function CardiacMesh({ vessels, pulseRate, selectedVessel, onSele
       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 px-3 py-2 rounded-lg bg-slate-900/80 border border-sky-400/20 text-slate-300 text-xs text-center whitespace-nowrap">
         {hasGLB
           ? 'Drag 360° to rotate – scroll to zoom – toggle X-Ray to inspect posterior vessels'
-          : 'Upload heart.glb to frontend/public/ to mount full 3D anatomical mesh'}
+          : 'Upload VH_M_Heart.glb to frontend/public/ to mount full 3D anatomical mesh'}
       </div>
     </div>
   );
 }
-
-       
