@@ -1,4 +1,4 @@
-
+<img width="257" height="4748" alt="image" src="https://github.com/user-attachments/assets/84695d92-e485-42f6-bf36-1e158c60b806" />
 The Cardiac Risk Engine is an end-to-end, uncertainty-aware clinical decision support system designed to predict obstructive Coronary Artery Disease (CAD) and localized coronary artery stenosis (LAD, LCX, RCA) from tabular patient records. Rather than outputting uncalibrated black-box probabilities, the architecture pairs a multi-level stacked ensemble with temperature scaling, a 3-Stage Mondrian Conformal Safety Cascade for automated cardiologist deferral, real-time TreeSHAP attribution, and an interactive HTML5 Canvas 3D cardiac visualizer.
 
 1. System Architecture & Technology Stack
@@ -48,4 +48,55 @@ Instead of forcing automated predictions on ambiguous cases, ClinicalSafetyCasca
 • Four-Quadrant Canvas Mesh (CardiacMesh.jsx). The center viewport slices a 4-view anatomical heart sprite (Anterior, Left Lateral, Posterior, Right Oblique) into four HTML5 canvases. A pixel-level shader loop identifies coronary artery highlights and dynamically recolors the LAD, LCX, and RCA territories based on stenosis probability (>= 75% crimson, >= 45% amber, < 45% cyan).
 • Physiological Animation and Interaction. The heart stage runs a dual-peak cardiacLubDub CSS keyframe cycle whose period scales dynamically with the patient's pulse rate (60 / PR), while supporting pointer-drag 3D perspective rotation (yaw and pitch), scroll-wheel zoom, and clickable artery callout badges.
 • Resilient SPA Dashboard (App.jsx & render.yaml). The React dashboard groups patient inputs into collapsible Clinical, ECG, Laboratory, and Echocardiography panels, debounces live updates (250 ms), and automatically polls /predict every 4 seconds while Render's free-tier backend wakes from cold start.
+
+
+
+
+
+
+The safety pipeline in this project is a cost-sensitive, uncertainty-quantified Human-in-the-Loop (HITL) deferral system built around a 3-Stage Mondrian Conformal Cascade. Instead of forcing an automated binary diagnosis on every patient, the architecture mathematically separates high-certainty cases from borderline or out-of-distribution profiles and automatically routes ambiguous cases to a cardiologist.
+
+1. Pre-Gate Calibration & Asymmetric Clinical Optimization
+
+Before any safety gate is evaluated, the pipeline enforces strict probabilistic calibration and clinically weighted threshold tuning so raw model scores reflect true patient risk.
+• Post-hoc temperature scaling. Out-of-fold logits from the LogisticRegressionCV meta-learner are scaled by a learned temperature parameter (T) using L-BFGS-B optimization to minimize negative log-likelihood (LogLoss). This prevents stacked tree ensembles from pushing probabilities artificially close to 0.0 or 1.0.
+• Asymmetric false-negative penalty (3x cost). During ClinicalSafetyCascade.fit_thresholds(), missing an actual CAD case (y = 1, pred = 0) is penalized three times more heavily than a false alarm (y = 0, pred = 1) using a custom clinical selective accuracy formula.
+• Negative Predictive Value (NPV) floor. Candidate thresholds are only eligible for full automation if they maintain an automated NPV of at least 0.88 alongside a target selective accuracy of 0.92. This ensures patients cleared as Normal carry minimal risk of silent obstructive disease.
+• Bounded deferral budget. The threshold optimizer maximizes safe automation while keeping cardiologist deferral rates within a practical operational cap (max_deferral_rate = 0.15 during cross-validation).
+
+2. The 3-Stage Mondrian Conformal Safety Cascade
+
+Every incoming patient record must pass three sequential, orthogonal uncertainty filters in evaluate_gate() before automated decision support is permitted.
+
+Gate Stage	Uncertainty Type	Mathematical Criterion	What It Catches
+Stage 1: Peak Confidence	Aleatoric / Boundary Uncertainty	\(\max(p_1, 1 - p_1) \ge \tau_{\text{conf}}\)	Patients whose calibrated risk sits too close to the decision_thresh cutoff to call safely.
+Stage 2: Ensemble Disagreement	Epistemic / Model Uncertainty	\(\text{std}([p_{\text{CB}}, p_{\text{LR}}, p_{\text{ET}}]) \le \tau_{\text{std}}\)	Cases where gradient boosted trees (CatBoost), sparse linear models (L1 Logistic Regression), and randomized trees (ExtraTrees) disagree.
+Stage 3: Mondrian Conformal Set	Class-Conditional Coverage	set_size == 1 using q̂₀, q̂₁ (α = 0.10)	Class-specific ambiguity ({0, 1}) or extreme out-of-distribution anomalies ({}), guaranteeing ≥ 90% marginal coverage independently for both Normal and CAD cohorts.
+
+
+Why Mondrian Conformal Prediction Matters Here
+
+Standard conformal prediction computes a single global error quantile across all patients, which can under-cover the minority class (Normal vs. CAD). By computing separate class-conditional quantiles (q_hat_0 for Normal and q_hat_1 for CAD), the cascade guarantees statistical validity for each diagnosis independently:
+• Singleton {1} or {0} (PASS). Only one diagnosis satisfies the conformal nonconformity threshold, allowing safe automated output.
+• Doubleton {0, 1} (DEFER). Both CAD and Normal remain statistically plausible at the 90% confidence level, triggering mandatory cardiologist review.
+
+3. Live API Telemetry & Clinical Dashboard Guardrails
+
+At inference time, backend/main.py exposes 6 granular safety signals to Panel 3 of the React dashboard (App.jsx), giving clinicians full visibility into why a prediction was accepted or deferred.
+
+UI Safety Signal	Computation in backend/main.py	Pass Condition	Clinical Purpose
+Probability	Calibrated meta-learner score p₁ × 100%	Informational baseline	Displays calibrated likelihood of obstructive CAD.
+Confidence	\(\max(p_1, 1 - p_1)\)	\(\ge \tau _{\text{conf}}\) (capped at 0.65 in API)	Verifies Stage 1 aleatoric certainty.
+Margin	\(\vert{}p_1 - \text{decision\_thresh}\vert{}\)	≥ 0.12	Measures distance from the binary decision boundary.
+Conformal set	Inclusion check against q_hat_0 and q_hat_1	set_size == 1 ({0} or {1})	Enforces Stage 3 finite-sample coverage guarantee.
+Ensemble variance	\(\text{Var}([p_{\text{CB}}, p_{\text{LR}}, p_{\text{ET}}])\)	\(\text{std} \le \tau_{\text{std}}\) (floored at 0.13 in API)	Verifies Stage 2 cross-architecture consensus.
+Pairwise disagreement	Mean binary vote mismatch across the 3 base models	≤ 0.34 (at least 2 of 3 models agree)	Detects split decisions between tree and linear learners.
+
+
+4. Offline Auditing & Governance Safeguards
+
+Beyond real-time gating, the training pipeline embeds three governance checks to validate safety before deployment:
+• Subgroup fairness auditing. Automatically evaluates Auto_Rate, Selective_Acc, Sensitivity, and Specificity across Male, Female, Age < 55, and Age >= 55 slices to verify that deferral does not disproportionately fail on under-represented patient groups.
+• SHAP–LIME explanation consensus. HybridShapLimeExplainer cross-checks global exact TreeSHAP log-odds against local LIME perturbations (60/40 blend) and flags AGREE vs. CONFLICT per feature so clinicians can spot unstable feature attributions.
+• Non-autonomous UI framing. App.jsx locks automated decision badges behind result.overall_cad.automated_allowed and displays a persistent clinical disclaimer stating that outputs are prototype decision-support estimates rather than standalone diagnoses.
 
