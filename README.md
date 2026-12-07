@@ -1,4 +1,3 @@
-<img width="257" height="4748" alt="image" src="https://github.com/user-attachments/assets/84695d92-e485-42f6-bf36-1e158c60b806" />
 The Cardiac Risk Engine is an end-to-end, uncertainty-aware clinical decision support system designed to predict obstructive Coronary Artery Disease (CAD) and localized coronary artery stenosis (LAD, LCX, RCA) from tabular patient records. Rather than outputting uncalibrated black-box probabilities, the architecture pairs a multi-level stacked ensemble with temperature scaling, a 3-Stage Mondrian Conformal Safety Cascade for automated cardiologist deferral, real-time TreeSHAP attribution, and an interactive HTML5 Canvas 3D cardiac visualizer.
 
 1. System Architecture & Technology Stack
