@@ -54,6 +54,7 @@ Instead of forcing automated predictions on ambiguous cases, ClinicalSafetyCasca
 
 
 
+
 The safety pipeline in this project is a cost-sensitive, uncertainty-quantified Human-in-the-Loop (HITL) deferral system built around a 3-Stage Mondrian Conformal Cascade. Instead of forcing an automated binary diagnosis on every patient, the architecture mathematically separates high-certainty cases from borderline or out-of-distribution profiles and automatically routes ambiguous cases to a cardiologist.
 
 1. Pre-Gate Calibration & Asymmetric Clinical Optimization
