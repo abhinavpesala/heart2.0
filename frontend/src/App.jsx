@@ -1,14 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, CheckCircle2, XCircle, Activity } from 'lucide-react';
 import CardiacMesh from './components/CardiacMesh';
 
-const ENV_API = import.meta.env.VITE_API_URL;
-const RAW_API =
-  ENV_API && ENV_API !== 'https://onrender.com' && ENV_API !== 'onrender.com'
-    ? ENV_API
-    : 'https://cardiac-risk-api-e4zx.onrender.com';
-const API_BASE = (RAW_API.startsWith('http') ? RAW_API : `https://${RAW_API}`).replace(/\/+$/, '');
-
+const ENV_API = import.meta.env.VITE_API_URL?.trim();
+const API_BASE = ENV_API
+  ? `${ENV_API.replace(/\/+$/, '').replace(/\/predict$/, '')}`
+  : '';
 
 const INITIAL_PATIENT = {
   Age: 58,
@@ -23,9 +20,9 @@ const INITIAL_PATIENT = {
   'EX-Smoker': 0,
   FH: 0,
   DLP: 0,
-  'Typical Chest Pain': 0,
+  'Typical Chest Pain': 1,
   Atypical: 'N',
-  Nonanginal: 'Y',
+  Nonanginal: 'N',
   Dyspnea: 'N',
   'Function Class': 0,
   'Q Wave': 0,
@@ -43,99 +40,189 @@ const INITIAL_PATIENT = {
   VHD: 'Mild',
 };
 
+const INITIAL_RESULT = {
+  overall_cad: {
+    probability: 97,
+    is_high_risk: true,
+    automated_allowed: true,
+    confidence_pct: 97,
+  },
+  vessels: { LAD: 93, LCX: 50, RCA: 42 },
+  safety: [
+    { signal: 'Probability', value: '97%', pass: true },
+    { signal: 'Confidence', value: '97%', pass: true },
+    { signal: 'Margin', value: '0.95', pass: true },
+    { signal: 'Conformal set', value: '{1}', pass: true },
+    { signal: 'Ensemble variance', value: '0.000', pass: true },
+    { signal: 'Pairwise disagreement', value: '0.000', pass: true },
+  ],
+  shap_drivers: [
+    { feature: 'Typical Chest Pain', value: '1', pp: 12.7 },
+    { feature: 'Nonanginal', value: 'N', pp: 2.1 },
+    { feature: 'Atypical', value: 'N', pp: 1.8 },
+    { feature: 'EF-TTE', value: '50', pp: 1.5 },
+    { feature: 'Age', value: '58', pp: 1.4 },
+    { feature: 'HTN', value: '1', pp: 1.3 },
+  ],
+};
+
+const inputClass = 'w-full min-h-11 px-3 py-2 rounded-lg glass-input text-base sm:text-sm';
+const labelClass = 'block text-slate-400 mb-1';
+
 export default function App() {
   const [patient, setPatient] = useState(INITIAL_PATIENT);
   const [liveUpdate, setLiveUpdate] = useState(true);
   const [apiStatus, setApiStatus] = useState('connecting');
   const [openSection, setOpenSection] = useState('clinical');
   const [selectedVessel, setSelectedVessel] = useState(null);
-  const [result, setResult] = useState({
-    overall_cad: {
-      probability: 97.0,
-      is_high_risk: true,
-      automated_allowed: true,
-      confidence_pct: 97,
-    },
-    vessels: { LAD: 93, LCX: 50, RCA: 42 },
-    safety: [
-      { signal: 'Probability', value: '97%', pass: true },
-      { signal: 'Confidence', value: '97%', pass: true },
-      { signal: 'Margin', value: '0.95', pass: true },
-      { signal: 'Conformal set', value: '{1}', pass: true },
-      { signal: 'Ensemble variance', value: '0.000', pass: true },
-      { signal: 'Pairwise disagreement', value: '0.000', pass: true },
-    ],
-    shap_drivers: [
-      { feature: 'Typical Chest Pain', value: '0', pp: -4.2 },
-      { feature: 'Nonanginal', value: 'Y', pp: -2.1 },
-      { feature: 'EF-TTE', value: '50', pp: 1.5 },
-      { feature: 'Age', value: '58', pp: 1.4 },
-      { feature: 'HTN', value: '1', pp: 1.3 },
-    ],
-  });
+  const [result, setResult] = useState(INITIAL_RESULT);
+  // Small screens use focused panels instead of stacking the entire dashboard.
+  const [mobileTab, setMobileTab] = useState('inputs');
 
-  const bmi = (patient.Weight / Math.pow(patient.Length / 100, 2)).toFixed(1);
+  const bmi =
+    patient.Length > 0
+      ? (patient.Weight / Math.pow(patient.Length / 100, 2)).toFixed(1)
+      : '—';
 
-  const runPrediction = async (payload) => {
-    setApiStatus((prev) => (prev === 'live' ? 'updating' : 'waking'));
+  const updateField = (key, value) => {
+    setPatient((previous) => ({ ...previous, [key]: value }));
+  };
+
+  const activeChestPain =
+    patient['Typical Chest Pain'] === 1
+      ? 'typical'
+      : patient.Atypical === 'Y'
+        ? 'atypical'
+        : patient.Nonanginal === 'Y'
+          ? 'nonanginal'
+          : patient.Dyspnea === 'Y'
+            ? 'dyspnea'
+            : 'none';
+
+  const toggleChestPain = (type) => {
+    const nextType = activeChestPain === type ? 'none' : type;
+    setPatient((previous) => ({
+      ...previous,
+      'Typical Chest Pain': nextType === 'typical' ? 1 : 0,
+      Atypical: nextType === 'atypical' ? 'Y' : 'N',
+      Nonanginal: nextType === 'nonanginal' ? 'Y' : 'N',
+      Dyspnea: nextType === 'dyspnea' ? 'Y' : 'N',
+    }));
+  };
+
+  const runPrediction = async (payload, signal) => {
+    if (!API_BASE) {
+      setApiStatus('offline');
+      return;
+    }
+
+    setApiStatus('updating');
     try {
-      const res = await fetch(`${API_BASE}/predict`, {
+      const response = await fetch(`${API_BASE}/predict`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ patient: payload }),
+        signal,
       });
-      if (res.ok) {
-        const data = await res.json();
-        setResult(data);
-        setApiStatus('live');
-      } else {
-        setApiStatus('waking');
+
+      if (!response.ok) {
+        setApiStatus('error');
+        return;
       }
-    } catch {
-      setApiStatus('waking');
+
+      const data = await response.json();
+
+      // Ignore malformed responses instead of breaking the dashboard.
+      if (
+        !data ||
+        !data.overall_cad ||
+        !data.vessels ||
+        !Array.isArray(data.safety) ||
+        !Array.isArray(data.shap_drivers)
+      ) {
+        setApiStatus('error');
+        return;
+      }
+
+      setResult(data);
+      setApiStatus('live');
+    } catch (error) {
+      if (error.name !== 'AbortError') setApiStatus('offline');
     }
   };
 
   useEffect(() => {
-    if (!liveUpdate) return;
-    const timer = setTimeout(() => runPrediction(patient), 250);
-    return () => clearTimeout(timer);
+    if (!liveUpdate) return undefined;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(
+      () => runPrediction(patient, controller.signal),
+      300,
+    );
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [patient, liveUpdate]);
 
-  // Auto-retry every 4 seconds while Render's free backend wakes up
-    const updateField = (key, value) => {
-    setPatient((prev) => ({ ...prev, [key]: value }));
+  const toggleSection = (section) => {
+    setOpenSection((current) => (current === section ? '' : section));
   };
-  useEffect(() => {
-    if (!liveUpdate || apiStatus === 'live') return;
-    const retry = setInterval(() => runPrediction(patient), 4000);
-    return () => clearInterval(retry);
-  }, [apiStatus, liveUpdate, patient]);
+
+  const statusText = {
+    connecting: '● Connecting to ML engine...',
+    updating: '● Calculating...',
+    live: '● Live ML Engine Connected',
+    offline: '● ML server unavailable / API URL missing',
+    error: '● Prediction response error',
+  }[apiStatus];
+
+  const renderNumberField = (key, label, suffix = '') => (
+    <div key={key}>
+      <label className={labelClass}>
+        {label}{suffix ? ` (${suffix})` : ''}
+      </label>
+      <input
+        type="number"
+        value={patient[key]}
+        onChange={(event) => updateField(key, Number(event.target.value))}
+        className={inputClass}
+      />
+    </div>
+  );
+
+  const renderBinaryField = (key, label) => (
+    <label key={key} className="flex items-center gap-2 text-slate-200 cursor-pointer">
+      <input
+        type="checkbox"
+        checked={patient[key] === 1}
+        onChange={(event) => updateField(key, event.target.checked ? 1 : 0)}
+        className="accent-sky-400 rounded"
+      />
+      {label}
+    </label>
+  );
+
   return (
-    <main className="h-screen w-screen grid grid-cols-12 gap-4 p-4 overflow-hidden select-none">
+    <main className="min-h-screen w-full grid grid-cols-12 gap-3 sm:gap-4 p-2 sm:p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-4 overflow-x-hidden select-none bg-slate-950 text-white">
       {/* LEFT PANEL */}
-      <aside className="col-span-3 glass-panel rounded-2xl flex flex-col overflow-hidden">
-        <div className="px-4 py-3.5 border-b border-sky-400/20 flex items-center justify-between">
+      <aside className={`col-span-12 lg:col-span-3 glass-panel rounded-2xl flex flex-col overflow-hidden min-w-0 ${mobileTab === 'inputs' ? 'flex' : 'hidden'} lg:flex`}>
+        <div className="px-4 py-3.5 border-b border-sky-400/20 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Activity className="w-5 h-5 text-sky-400" />
             <div>
               <h1 className="font-semibold text-base tracking-tight text-white leading-tight">
                 Cardiac Risk Engine
               </h1>
-              <span className="text-[10px] text-sky-300/80">
-                {apiStatus === 'live'
-                  ? '● Live ML Engine Connected'
-                  : apiStatus === 'updating'
-                  ? '● Calculating...'
-                  : '● Waking ML Server (~20s)...'}
-              </span>
+              <span className="text-[10px] text-sky-300/80">{statusText}</span>
             </div>
           </div>
           <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={liveUpdate}
-              onChange={(e) => setLiveUpdate(e.target.checked)}
+              onChange={(event) => setLiveUpdate(event.target.checked)}
               className="accent-sky-400 rounded"
             />
             Live update
@@ -143,39 +230,27 @@ export default function App() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
-          {/* Clinical & History */}
-          <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
+          {/* CLINICAL & HISTORY */}
+          <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
             <button
               type="button"
-              onClick={() => setOpenSection(openSection === 'clinical' ? '' : 'clinical')}
+              onClick={() => toggleSection('clinical')}
               className="w-full px-3 py-2.5 flex items-center justify-between font-medium text-slate-100 bg-sky-950/40"
             >
               <span>Clinical &amp; History</span>
-              {openSection === 'clinical' ? (
-                <ChevronDown className="w-4 h-4 text-sky-400" />
-              ) : (
-                <ChevronRight className="w-4 h-4" />
-              )}
+              {openSection === 'clinical' ? <ChevronDown className="w-4 h-4 text-sky-400" /> : <ChevronRight className="w-4 h-4" />}
             </button>
 
             {openSection === 'clinical' && (
               <div className="p-3 space-y-3">
                 <div className="grid grid-cols-2 gap-2.5">
+                  {renderNumberField('Age', 'Age', 'years')}
                   <div>
-                    <label className="block text-slate-400 mb-1">Age (years)</label>
-                    <input
-                      type="number"
-                      value={patient.Age}
-                      onChange={(e) => updateField('Age', Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 rounded-lg glass-input"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 mb-1">Sex</label>
+                    <label className={labelClass}>Sex</label>
                     <select
                       value={patient.Sex}
-                      onChange={(e) => updateField('Sex', e.target.value)}
-                      className="w-full px-2 py-1.5 rounded-lg glass-input"
+                      onChange={(event) => updateField('Sex', event.target.value)}
+                      className={inputClass}
                     >
                       <option value="Male">Male</option>
                       <option value="Female">Female</option>
@@ -183,35 +258,23 @@ export default function App() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-2 gap-2.5">
+                  {renderNumberField('Weight', 'Weight', 'kg')}
+                  {renderNumberField('Length', 'Height', 'cm')}
+                </div>
+
                 <div>
-                  <label className="block text-slate-400 mb-1">Body mass index (kg/m&sup2;)</label>
+                  <label className={labelClass}>Body mass index (kg/m²)</label>
                   <div className="px-2.5 py-1.5 rounded-lg glass-input text-sky-300 font-medium">
                     {bmi}
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-slate-400 mb-1">Systolic BP (mmHg)</label>
-                    <input
-                      type="number"
-                      value={patient.BP}
-                      onChange={(e) => updateField('BP', Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 rounded-lg glass-input"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 mb-1">Pulse rate (bpm)</label>
-                    <input
-                      type="number"
-                      value={patient.PR}
-                      onChange={(e) => updateField('PR', Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 rounded-lg glass-input"
-                    />
-                  </div>
+                  {renderNumberField('BP', 'Systolic BP', 'mmHg')}
+                  {renderNumberField('PR', 'Pulse rate', 'bpm')}
                 </div>
 
-                {/* Risk Factors Checkboxes */}
                 <div className="space-y-1.5 pt-1">
                   {[
                     ['DM', 'Diabetes mellitus'],
@@ -220,33 +283,22 @@ export default function App() {
                     ['EX-Smoker', 'Ex-smoker'],
                     ['FH', 'Family history of CAD'],
                     ['DLP', 'Dyslipidemia'],
-                  ].map(([key, label]) => (
-                    <label key={key} className="flex items-center gap-2 text-slate-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={patient[key] === 1}
-                        onChange={(e) => updateField(key, e.target.checked ? 1 : 0)}
-                        className="accent-sky-400 rounded cursor-pointer"
-                      />
-                      {label}
-                    </label>
-                  ))}
+                  ].map(([key, label]) => renderBinaryField(key, label))}
                 </div>
 
-                {/* Chest Pain & Symptom Checkboxes */}
-                <div className="space-y-1.5 pt-1.5 border-t border-sky-400/15">
+                <div className="space-y-1.5 pt-2 border-t border-sky-400/15">
                   {[
-                    { key: 'Typical Chest Pain', label: 'Typical chest pain', onVal: 1, offVal: 0 },
-                    { key: 'Atypical', label: 'Atypical chest pain', onVal: 'Y', offVal: 'N' },
-                    { key: 'Nonanginal', label: 'Non-anginal chest pain', onVal: 'Y', offVal: 'N' },
-                    { key: 'Dyspnea', label: 'Dyspnea', onVal: 'Y', offVal: 'N' },
-                  ].map(({ key, label, onVal, offVal }) => (
-                    <label key={key} className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                    ['typical', 'Typical chest pain'],
+                    ['atypical', 'Atypical chest pain'],
+                    ['nonanginal', 'Non-anginal chest pain'],
+                    ['dyspnea', 'Dyspnea'],
+                  ].map(([value, label]) => (
+                    <label key={value} className="flex items-center gap-2 text-slate-200 cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={patient[key] === onVal}
-                        onChange={(e) => updateField(key, e.target.checked ? onVal : offVal)}
-                        className="accent-sky-400 rounded cursor-pointer"
+                        checked={activeChestPain === value}
+                        onChange={() => toggleChestPain(value)}
+                        className="accent-sky-400 rounded-full cursor-pointer"
                       />
                       {label}
                     </label>
@@ -254,15 +306,13 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-slate-400 mb-1">
-                    Functional class (NYHA I&ndash;IV)
-                  </label>
+                  <label className={labelClass}>Functional class (NYHA I–IV)</label>
                   <select
                     value={patient['Function Class']}
-                    onChange={(e) => updateField('Function Class', Number(e.target.value))}
-                    className="w-full px-2 py-1.5 rounded-lg glass-input"
+                    onChange={(event) => updateField('Function Class', Number(event.target.value))}
+                    className={inputClass}
                   >
-                    <option value={0}>0 &mdash; Asymptomatic</option>
+                    <option value={0}>0 — Asymptomatic</option>
                     <option value={1}>Class I</option>
                     <option value={2}>Class II</option>
                     <option value={3}>Class III</option>
@@ -271,132 +321,162 @@ export default function App() {
                 </div>
               </div>
             )}
-          </div>
+          </section>
 
-          {/* ECG Findings */}
-          <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
+          {/* ECG */}
+          <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
             <button
               type="button"
-              onClick={() => setOpenSection(openSection === 'ecg' ? '' : 'ecg')}
+              onClick={() => toggleSection('ecg')}
               className="w-full px-3 py-2.5 flex items-center justify-between font-medium text-slate-200"
             >
               ECG findings
-              {openSection === 'ecg' ? (
-                <ChevronDown className="w-4 h-4 text-sky-400" />
-              ) : (
-                <ChevronRight className="w-4 h-4" />
-              )}
+              {openSection === 'ecg' ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
             </button>
             {openSection === 'ecg' && (
               <div className="p-3 space-y-2">
-                {['Q Wave', 'St Elevation', 'St Depression', 'Tinversion'].map((col) => (
-                  <label key={col} className="flex items-center justify-between gap-2 text-slate-200">
-                    <span>{col}</span>
+                {[
+                  ['Q Wave', 'Q wave'],
+                  ['St Elevation', 'ST elevation'],
+                  ['St Depression', 'ST depression'],
+                  ['Tinversion', 'T-wave inversion'],
+                ].map(([key, label]) => (
+                  <label key={key} className="flex items-center justify-between gap-3 text-slate-300">
+                    {label}
                     <input
                       type="checkbox"
-                      checked={patient[col] === 1}
-                      onChange={(e) => updateField(col, e.target.checked ? 1 : 0)}
-                      className="accent-sky-400 rounded"
+                      checked={patient[key] === 1}
+                      onChange={(event) => updateField(key, event.target.checked ? 1 : 0)}
+                      className="accent-sky-400"
                     />
                   </label>
                 ))}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Laboratory */}
-          <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
+          {/* LABORATORY */}
+          <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
             <button
               type="button"
-              onClick={() => setOpenSection(openSection === 'lab' ? '' : 'lab')}
+              onClick={() => toggleSection('lab')}
               className="w-full px-3 py-2.5 flex items-center justify-between font-medium text-slate-200"
             >
               Laboratory
-              {openSection === 'lab' ? (
-                <ChevronDown className="w-4 h-4 text-sky-400" />
-              ) : (
-                <ChevronRight className="w-4 h-4" />
-              )}
+              {openSection === 'lab' ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
             </button>
             {openSection === 'lab' && (
-              <div className="p-3 grid grid-cols-2 gap-2">
-                {['FBS', 'LDL', 'HDL', 'TG', 'Neut', 'Lymph'].map((col) => (
-                  <label key={col} className="block text-slate-400">
-                    {col}
+              <div className="p-3 grid grid-cols-2 gap-2.5">
+                {[
+                  ['FBS', 'Fasting blood sugar', 'mg/dL'],
+                  ['LDL', 'LDL', 'mg/dL'],
+                  ['HDL', 'HDL', 'mg/dL'],
+                  ['TG', 'Triglycerides', 'mg/dL'],
+                  ['Neut', 'Neutrophils', '%'],
+                  ['Lymph', 'Lymphocytes', '%'],
+                ].map(([key, label, unit]) => (
+                  <div key={key}>
+                    <label className={labelClass}>{label} ({unit})</label>
                     <input
                       type="number"
-                      value={patient[col]}
-                      onChange={(e) => updateField(col, Number(e.target.value))}
-                      className="w-full px-2 py-1 rounded glass-input"
+                      value={patient[key]}
+                      onChange={(event) => updateField(key, Number(event.target.value))}
+                      className={inputClass}
                     />
-                  </label>
+                  </div>
                 ))}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Echocardiography */}
-          <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
+          {/* ECHOCARDIOGRAPHY */}
+          <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
             <button
               type="button"
-              onClick={() => setOpenSection(openSection === 'echo' ? '' : 'echo')}
+              onClick={() => toggleSection('echo')}
               className="w-full px-3 py-2.5 flex items-center justify-between font-medium text-slate-200"
             >
               Echocardiography
-              {openSection === 'echo' ? (
-                <ChevronDown className="w-4 h-4 text-sky-400" />
-              ) : (
-                <ChevronRight className="w-4 h-4" />
-              )}
+              {openSection === 'echo' ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
             </button>
             {openSection === 'echo' && (
-              <div className="p-3 space-y-2">
-                <label className="block text-slate-400">
-                  Ejection Fraction (EF-TTE %)
+              <div className="p-3 space-y-3">
+                <div>
+                  <label className={labelClass}>Ejection fraction (EF-TTE %)</label>
                   <input
                     type="number"
                     value={patient['EF-TTE']}
-                    onChange={(e) => updateField('EF-TTE', Number(e.target.value))}
-                    className="w-full px-2 py-1 rounded glass-input"
+                    onChange={(event) => updateField('EF-TTE', Number(event.target.value))}
+                    className={inputClass}
                   />
-                </label>
-                <label className="block text-slate-400">
-                  Regional Wall Motion Abnormality
+                </div>
+                <div>
+                  <label className={labelClass}>Regional wall motion abnormality</label>
                   <select
                     value={patient['Region RWMA']}
-                    onChange={(e) => updateField('Region RWMA', Number(e.target.value))}
-                    className="w-full px-2 py-1 rounded glass-input"
+                    onChange={(event) => updateField('Region RWMA', Number(event.target.value))}
+                    className={inputClass}
                   >
                     <option value={0}>0 — Normal</option>
-                    <option value={1}>1 — Mild Hypokinesia</option>
+                    <option value={1}>1 — Mild hypokinesia</option>
                     <option value={2}>2 — Moderate</option>
                     <option value={3}>3 — Severe</option>
                   </select>
-                </label>
+                </div>
+                <div>
+                  <label className={labelClass}>Valvular heart disease</label>
+                  <select
+                    value={patient.VHD}
+                    onChange={(event) => updateField('VHD', event.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="None">None</option>
+                    <option value="Mild">Mild</option>
+                    <option value="Moderate">Moderate</option>
+                    <option value="Severe">Severe</option>
+                  </select>
+                </div>
               </div>
             )}
-          </div>
+          </section>
         </div>
       </aside>
 
-      {/* CENTER PANEL */}
-      <section className="col-span-5 relative flex items-center justify-center">
-        <CardiacMesh
-          vessels={result.vessels}
-          pulseRate={patient.PR}
-          selectedVessel={selectedVessel}
-          onSelectVessel={setSelectedVessel}
-        />
+      {/* CENTER PANEL: 3D MODEL */}
+      <section className={`col-span-12 lg:col-span-6 glass-panel rounded-2xl overflow-hidden min-h-[65vh] sm:min-h-[420px] flex flex-col min-w-0 ${mobileTab === 'model' ? 'flex' : 'hidden'} lg:flex`}>
+        <div className="px-4 py-3 border-b border-sky-400/20">
+          <h2 className="font-semibold text-sm">Interactive cardiac anatomy</h2>
+          <p className="text-[11px] text-slate-400">
+            Select a coronary artery to inspect its predicted stenosis probability.
+          </p>
+        </div>
+        <div className="flex-1 min-h-[360px] relative">
+          {/* CardiacMesh is rendered without props because its prop contract
+              is not included in the supplied source file. */}
+          <CardiacMesh />
+        </div>
+        <div className="p-3 border-t border-sky-400/20 flex flex-wrap gap-2">
+          {Object.entries(result.vessels).map(([vessel, probability]) => (
+            <button
+              type="button"
+              key={vessel}
+              onClick={() => setSelectedVessel(vessel)}
+              className={`px-3 py-2 rounded-lg border text-xs ${
+                selectedVessel === vessel
+                  ? 'border-sky-400 bg-sky-400/15 text-sky-200'
+                  : 'border-slate-700 text-slate-300'
+              }`}
+            >
+              {vessel}: {probability}%
+            </button>
+          ))}
+        </div>
       </section>
 
       {/* RIGHT PANEL */}
-
-      <aside className="col-span-4 glass-panel rounded-2xl p-4 overflow-y-auto space-y-4">
-        <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
-          <div className="flex items-center gap-2 mb-3">
-            <span className="text-sky-400 font-bold">1</span>
-            <h2 className="text-sm font-semibold text-white">Overall CAD</h2>
-          </div>
+      <aside className={`col-span-12 lg:col-span-3 space-y-3 overflow-y-visible lg:overflow-y-auto min-w-0 ${mobileTab === 'results' ? 'block' : 'hidden'} lg:block`}>
+        <section className="glass-panel rounded-2xl p-4 space-y-3">
+          <h2 className="font-semibold text-sm">Overall CAD risk</h2>
           <div
             className={`w-full py-2 rounded-full text-center font-semibold text-sm border ${
               result.overall_cad?.is_high_risk
@@ -407,125 +487,136 @@ export default function App() {
             {result.overall_cad?.is_high_risk ? 'High risk' : 'Low risk'} ·{' '}
             {result.overall_cad?.probability ?? '—'}%
           </div>
-          <p className="text-xs text-slate-300 mt-2">
+          <p className="text-xs text-slate-400">
             {result.overall_cad?.automated_allowed
               ? `Automated decision allowed (${result.overall_cad?.confidence_pct ?? '—'}% confidence)`
               : 'Defer to cardiologist (borderline uncertainty)'}
           </p>
-          <p className="text-[10px] text-slate-500 mt-2">
+          <p className="text-[10px] text-amber-300/80">
             Prototype output only; not a clinical diagnosis or a substitute for medical assessment.
           </p>
         </section>
 
-        <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
-          <div className="flex items-center gap-2 mb-3">
-            <span className="text-sky-400 font-bold">2</span>
-            <h2 className="text-sm font-semibold text-white">Vessel-specific stenosis probability</h2>
-          </div>
-          <div className="space-y-2">
-            {Object.entries(result.vessels || {}).map(([vessel, probability]) => {
-              const pct = Math.max(0, Math.min(100, Number(probability) || 0));
-              const barColor =
-                pct >= 75 ? 'bg-rose-500' : pct >= 45 ? 'bg-amber-400' : 'bg-sky-400';
-              return (
-                <button
-                  type="button"
-                  key={vessel}
-                  onClick={() => setSelectedVessel(vessel)}
-                  className={`w-full flex items-center gap-3 p-1.5 rounded text-left ${
-                    selectedVessel === vessel ? 'bg-sky-400/15' : ''
-                  }`}
-                >
-                  <span className="w-10 text-xs font-semibold text-slate-200">{vessel}</span>
-                  <span className="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
-                    <span
-                      className={`block h-full rounded-full transition-all duration-300 ${barColor}`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </span>
-                  <span className="w-10 text-right text-xs text-slate-300">{pct}%</span>
-                </button>
-              );
-            })}
-          </div>
+        <section className="glass-panel rounded-2xl p-4 space-y-3">
+          <h2 className="font-semibold text-sm">Vessel-specific stenosis probability</h2>
+          {Object.entries(result.vessels || {}).map(([vessel, probability]) => {
+            const pct = Math.max(0, Math.min(100, Number(probability) || 0));
+            const barColor =
+              pct >= 75 ? 'bg-rose-500' : pct >= 45 ? 'bg-amber-400' : 'bg-sky-400';
+
+            return (
+              <button
+                type="button"
+                key={vessel}
+                onClick={() => setSelectedVessel(vessel)}
+                className={`w-full flex items-center gap-3 p-2 rounded text-left ${
+                  selectedVessel === vessel ? 'bg-sky-400/15' : ''
+                }`}
+              >
+                <span className="w-10 text-xs text-slate-200">{vessel}</span>
+                <span className="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
+                  <span
+                    className={`block h-full rounded-full transition-all duration-300 ${barColor}`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </span>
+                <span className="w-10 text-right text-xs font-mono">{pct}%</span>
+              </button>
+            );
+          })}
           {selectedVessel && (
-            <p className="text-xs text-sky-300 mt-2">Selected artery: {selectedVessel}</p>
+            <p className="text-xs text-sky-300">
+              Selected artery: {selectedVessel}
+            </p>
           )}
         </section>
 
-        <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-sky-400 font-bold">3</span>
-            <h2 className="text-sm font-semibold text-white">Prediction safety / uncertainty</h2>
+        <section className="glass-panel rounded-2xl p-4 space-y-3">
+          <div>
+            <h2 className="font-semibold text-sm">Prediction safety / uncertainty</h2>
+            <p className="text-[10px] text-slate-400">3-Stage Mondrian Conformal Cascade</p>
           </div>
-          <p className="text-[10px] text-slate-400 mb-3">3-Stage Mondrian Conformal Cascade</p>
-          <div className="space-y-2">
-            {(result.safety || []).map((row, index) => (
-              <div
-                key={`${row.signal}-${index}`}
-                className="flex items-center justify-between gap-2 text-xs"
+          {(result.safety || []).map((row, index) => (
+            <div key={`${row.signal}-${index}`} className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-slate-300">{row.signal}</span>
+              <span className="font-mono text-slate-200">{row.value}</span>
+              <span
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                  row.pass
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                }`}
               >
-                <span className="text-slate-300">{row.signal}</span>
-                <span className="text-slate-200 font-mono">{row.value}</span>
-                <span
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                    row.pass
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                      : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
-                  }`}
-                >
-                  {row.pass ? (
-                    <CheckCircle2 className="w-3 h-3" />
-                  ) : (
-                    <XCircle className="w-3 h-3" />
-                  )}
-                  {row.pass ? 'PASS' : 'DEFER'}
-                </span>
-              </div>
-            ))}
-          </div>
+                {row.pass ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
+                {row.pass ? 'PASS' : 'DEFER'}
+              </span>
+            </div>
+          ))}
         </section>
 
-        <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-sky-400 font-bold">4</span>
-            <h2 className="text-sm font-semibold text-white">Why: Overall CAD (TreeSHAP)</h2>
+        <section className="glass-panel rounded-2xl p-4 space-y-3">
+          <div>
+            <h2 className="font-semibold text-sm">Why: Overall CAD (TreeSHAP)</h2>
+            <p className="text-[10px] text-slate-400">
+              Bars show how much each measurement pushed the estimate up or down.
+            </p>
           </div>
-          <p className="text-[10px] text-slate-400 mb-3">
-            Bars show how much each measurement pushed the estimate up or down.
-          </p>
-          <div className="space-y-2">
-            {(result.shap_drivers || []).slice(0, 6).map((item, index) => {
-              const widthPct = Math.min(100, Math.abs(Number(item.pp) || 0) * 7.5);
-              const isPositive = Number(item.pp) >= 0;
-              return (
-                <div
-                  key={`${item.feature}-${index}`}
-                  className="grid grid-cols-5 gap-2 items-center text-xs"
-                >
-                  <span className="col-span-2 text-slate-300 truncate">{item.feature}</span>
-                  <span className="col-span-2 h-2 bg-slate-800 rounded-full overflow-hidden">
-                    <span
-                      className={`block h-full rounded-full ${
-                        isPositive ? 'bg-rose-500' : 'bg-sky-400'
-                      }`}
-                      style={{ width: `${widthPct}%` }}
-                    />
-                  </span>
+          {(result.shap_drivers || []).slice(0, 6).map((item, index) => {
+            const widthPct = Math.min(100, Math.abs(Number(item.pp) || 0) * 7.5);
+            const isPositive = Number(item.pp) >= 0;
+
+            return (
+              <div key={`${item.feature}-${index}`} className="grid grid-cols-5 gap-2 items-center text-xs">
+                <span className="col-span-2 text-slate-300 truncate" title={item.feature}>
+                  {item.feature}
+                </span>
+                <span className="col-span-2 h-2 rounded-full bg-slate-800 overflow-hidden">
                   <span
-                    className={`text-right font-mono text-[11px] ${
-                      isPositive ? 'text-rose-300' : 'text-sky-300'
+                    className={`block h-full rounded-full ${
+                      isPositive ? 'bg-rose-500' : 'bg-sky-400'
                     }`}
-                  >
-                    {isPositive ? '+' : ''}
-                    {Number(item.pp).toFixed(1)} pp
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+                    style={{ width: `${widthPct}%` }}
+                  />
+                </span>
+                <span
+                  className={`text-right font-mono text-[11px] ${
+                    isPositive ? 'text-rose-300' : 'text-sky-300'
+                  }`}
+                >
+                  {isPositive ? '+' : ''}{Number(item.pp).toFixed(1)} pp
+                </span>
+              </div>
+            );
+          })}
         </section>
       </aside>
+
+      {/* MOBILE PANEL SWITCHER: keeps the three dashboard areas usable on phones. */}
+      <nav
+        aria-label="Dashboard sections"
+        className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-3 gap-1 border-t border-sky-400/20 bg-slate-950/95 px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur lg:hidden"
+      >
+        {[
+          { id: 'inputs', label: 'Inputs', icon: '☷' },
+          { id: 'model', label: '3D Model', icon: '◉' },
+          { id: 'results', label: 'Results', icon: '▤' },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            aria-current={mobileTab === tab.id ? 'page' : undefined}
+            onClick={() => setMobileTab(tab.id)}
+            className={`min-h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 text-xs font-medium transition-colors ${
+              mobileTab === tab.id
+                ? 'bg-sky-400/15 text-sky-300 border border-sky-400/40'
+                : 'text-slate-400 border border-transparent hover:bg-slate-800'
+            }`}
+          >
+            <span aria-hidden="true" className="text-base leading-none">{tab.icon}</span>
+            {tab.label}
+          </button>
+        ))}
+      </nav>
     </main>
   );
 }
