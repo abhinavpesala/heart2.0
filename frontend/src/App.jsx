@@ -14,19 +14,23 @@ import {
 } from 'lucide-react';
 import CardiacMesh from './components/CardiacMesh';
 
-// API configuration
-const ENV_API = import.meta.env.VITE_API_URL;
+// ============================================================
+// API CONFIGURATION
+// ============================================================
 
-const RAW_API =
-  ENV_API &&
-  ENV_API !== 'https://onrender.com' &&
-  ENV_API !== 'onrender.com'
-    ? ENV_API
-    : 'https://cardiac-risk-api-e4zx.onrender.com';
+const ENV_API = import.meta.env.VITE_API_URL?.trim();
 
 const API_BASE = (
-  RAW_API.startsWith('http') ? RAW_API : `https://${RAW_API}`
-).replace(/\/+$/, '');
+  ENV_API && ENV_API !== 'https://onrender.com' && ENV_API !== 'onrender.com'
+    ? ENV_API
+    : 'https://cardiac-risk-api-e4zx.onrender.com'
+)
+  .replace(/\/+$/, '')
+  .replace(/\/predict$/, '');
+
+// ============================================================
+// INITIAL PATIENT DATA
+// ============================================================
 
 const INITIAL_PATIENT = {
   Age: 58,
@@ -61,9 +65,14 @@ const INITIAL_PATIENT = {
   VHD: 'Mild',
 };
 
+// ============================================================
+// INITIAL DISPLAY RESULT
+// These are demonstration values until the API responds.
+// ============================================================
+
 const INITIAL_RESULT = {
   overall_cad: {
-    probability: 97.0,
+    probability: 97,
     is_high_risk: true,
     automated_allowed: true,
     confidence_pct: 97,
@@ -90,15 +99,44 @@ const INITIAL_RESULT = {
   ],
 };
 
+// ============================================================
+// REUSABLE INPUT STYLES
+// ============================================================
+
+const inputClass =
+  'w-full min-w-0 min-h-11 px-3 py-2 rounded-lg glass-input text-white text-sm focus:outline-none focus:ring-2 focus:ring-sky-400';
+
+const labelClass = 'block text-slate-400 mb-1';
+
+// ============================================================
+// MAIN APP
+// ============================================================
+
 export default function App() {
   const [patient, setPatient] = useState(INITIAL_PATIENT);
+
   const [liveUpdate, setLiveUpdate] = useState(true);
   const [apiStatus, setApiStatus] = useState('connecting');
 
-  // Independent accordion state: multiple sections can remain open.
+  const [selectedVessel, setSelectedVessel] = useState(null);
+
+  // Each accordion section has independent open/close state.
   const [openSections, setOpenSections] = useState(
     () => new Set(['clinical'])
   );
+
+  // BMI editor
+  const [showBmiEditor, setShowBmiEditor] = useState(false);
+
+  // Mobile navigation
+  const [activeMobilePanel, setActiveMobilePanel] = useState('clinical');
+
+  // Prediction result
+  const [result, setResult] = useState(INITIAL_RESULT);
+
+  // ==========================================================
+  // ACCORDION HANDLER
+  // ==========================================================
 
   const toggleSection = (section) => {
     setOpenSections((previous) => {
@@ -114,78 +152,22 @@ export default function App() {
     });
   };
 
-  const [selectedVessel, setSelectedVessel] = useState(null);
+  // ==========================================================
+  // BMI CALCULATION
+  // ==========================================================
 
-  // BMI editor
-  const [showBmiEditor, setShowBmiEditor] = useState(false);
+  const weight = Number(patient.Weight);
+  const height = Number(patient.Length);
 
-  // Mobile navigation
-  const [activeMobilePanel, setActiveMobilePanel] = useState('clinical');
-
-  const [result, setResult] = useState(INITIAL_RESULT);
-
-  // Dynamic BMI calculation
   const bmi =
-    patient.Weight > 0 && patient.Length > 0
-      ? (
-          patient.Weight /
-          Math.pow(patient.Length / 100, 2)
-        ).toFixed(1)
+    weight > 0 && height > 0
+      ? (weight / Math.pow(height / 100, 2)).toFixed(1)
       : '—';
 
-  // API prediction
-  const runPrediction = async (payload) => {
-    setApiStatus('updating');
+  // ==========================================================
+  // PATIENT FIELD UPDATE
+  // ==========================================================
 
-    try {
-      const res = await fetch(`${API_BASE}/predict`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ patient: payload }),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-
-        setResult((previous) => ({
-          ...previous,
-          ...data,
-          overall_cad: {
-            ...previous.overall_cad,
-            ...(data.overall_cad || {}),
-          },
-          vessels: {
-            ...previous.vessels,
-            ...(data.vessels || {}),
-          },
-          safety: data.safety || previous.safety,
-          shap_drivers: data.shap_drivers || previous.shap_drivers,
-        }));
-
-        setApiStatus('live');
-      } else {
-        setApiStatus('waking');
-      }
-    } catch (error) {
-      console.error('Prediction API error:', error);
-      setApiStatus('waking');
-    }
-  };
-
-  // Automatic prediction updates
-  useEffect(() => {
-    if (!liveUpdate) return;
-
-    const timer = setTimeout(() => {
-      runPrediction(patient);
-    }, 250);
-
-    return () => clearTimeout(timer);
-  }, [patient, liveUpdate]);
-
-  // Update patient fields
   const updateField = (key, value) => {
     setPatient((previous) => ({
       ...previous,
@@ -193,11 +175,76 @@ export default function App() {
     }));
   };
 
-  // Reusable input styling
-  const inputClass =
-    'w-full min-w-0 px-3 py-2 rounded-lg glass-input text-white text-sm focus:outline-none focus:ring-2 focus:ring-sky-400';
+  // ==========================================================
+  // API PREDICTION
+  // ==========================================================
 
-  // Defensive vessel values for the 3D component
+  const runPrediction = async (payload) => {
+    setApiStatus('updating');
+
+    try {
+      const response = await fetch(`${API_BASE}/predict`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          patient: payload,
+        }),
+      });
+
+      if (!response.ok) {
+        setApiStatus('waking');
+        return;
+      }
+
+      const data = await response.json();
+
+      // Keep the UI safe if the API omits optional fields.
+      setResult((previous) => ({
+        ...previous,
+        ...data,
+        overall_cad: {
+          ...previous.overall_cad,
+          ...(data.overall_cad || {}),
+        },
+        vessels: {
+          ...previous.vessels,
+          ...(data.vessels || {}),
+        },
+        safety: Array.isArray(data.safety)
+          ? data.safety
+          : previous.safety,
+        shap_drivers: Array.isArray(data.shap_drivers)
+          ? data.shap_drivers
+          : previous.shap_drivers,
+      }));
+
+      setApiStatus('live');
+    } catch (error) {
+      console.error('Prediction API error:', error);
+      setApiStatus('waking');
+    }
+  };
+
+  // ==========================================================
+  // AUTOMATIC PREDICTION UPDATE
+  // ==========================================================
+
+  useEffect(() => {
+    if (!liveUpdate) return undefined;
+
+    const timer = setTimeout(() => {
+      runPrediction(patient);
+    }, 400);
+
+    return () => clearTimeout(timer);
+  }, [patient, liveUpdate]);
+
+  // ==========================================================
+  // SAFE VESSEL DATA FOR 3D COMPONENT
+  // ==========================================================
+
   const vessels = {
     LAD: 0,
     LCX: 0,
@@ -205,23 +252,86 @@ export default function App() {
     ...(result?.vessels || {}),
   };
 
-  return (
-    <main className="min-h-screen w-full lg:h-screen lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 p-2 sm:p-4 pb-24 lg:pb-4 overflow-x-hidden select-none">
+  // ==========================================================
+  // SHARED ACCORDION HEADER
+  // ==========================================================
 
+  const AccordionHeader = ({ id, children }) => {
+    const isOpen = openSections.has(id);
+
+    return (
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => toggleSection(id)}
+        className="w-full min-h-12 px-3 py-3 flex items-center justify-between gap-3 font-medium text-slate-100 text-left touch-manipulation active:bg-sky-400/10"
+      >
+        <span>{children}</span>
+
+        {isOpen ? (
+          <ChevronDown className="w-4 h-4 text-sky-400 shrink-0" />
+        ) : (
+          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+        )}
+      </button>
+    );
+  };
+
+  // ==========================================================
+  // MAIN LAYOUT
+  // ==========================================================
+
+  return (
+    <main
+      className="
+        h-[100dvh]
+        min-h-0
+        w-full
+        overflow-hidden
+        grid
+        grid-cols-1
+        lg:grid-cols-12
+        gap-3
+        sm:gap-4
+        p-2
+        sm:p-4
+        select-none
+      "
+    >
+
+      {/* ====================================================== */}
       {/* LEFT PANEL - PATIENT INPUTS */}
+      {/* ====================================================== */}
 
       <aside
-        className={`lg:col-span-3 glass-panel rounded-2xl flex flex-col min-h-0 overflow-hidden ${
-          activeMobilePanel === 'clinical'
-            ? 'flex'
-            : 'hidden lg:flex'
-        } lg:h-full`}
+        className={`
+          lg:col-span-3
+          glass-panel
+          rounded-2xl
+          flex
+          flex-col
+          h-full
+          min-h-0
+          min-w-0
+          overflow-hidden
+          ${
+            activeMobilePanel === 'clinical'
+              ? 'flex'
+              : 'hidden lg:flex'
+          }
+        `}
       >
+
+        {/* PANEL HEADER */}
+
         <div className="px-3 sm:px-4 py-3.5 border-b border-sky-400/20 flex items-center justify-between gap-2 shrink-0">
+
           <div className="flex items-center gap-2 min-w-0">
+
             <Activity className="w-5 h-5 text-sky-400 shrink-0" />
 
             <div className="min-w-0">
+
               <h1 className="font-semibold text-base tracking-tight text-white leading-tight">
                 Cardiac Risk Engine
               </h1>
@@ -231,92 +341,136 @@ export default function App() {
                   ? '● Live ML Engine Connected'
                   : apiStatus === 'updating'
                   ? '● Calculating...'
-                  : '● Waking ML Server (~20s)...'}
+                  : '● Connecting to ML Server...'}
               </span>
+
             </div>
+
           </div>
 
           <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer shrink-0">
+
             <input
               type="checkbox"
               checked={liveUpdate}
-              onChange={(e) => setLiveUpdate(e.target.checked)}
+              onChange={(event) => setLiveUpdate(event.target.checked)}
               className="accent-sky-400 rounded"
             />
+
             Live update
+
           </label>
+
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-2.5 text-xs">
+        {/* SCROLLABLE PATIENT INPUT AREA */}
 
+        <div
+          className="
+            flex-1
+            min-h-0
+            overflow-y-auto
+            overflow-x-hidden
+            overscroll-y-contain
+            touch-pan-y
+            p-3
+            pb-28
+            space-y-2.5
+            text-xs
+          "
+          style={{
+            WebkitOverflowScrolling: 'touch',
+          }}
+        >
+
+          {/* ================================================== */}
           {/* CLINICAL & HISTORY */}
+          {/* ================================================== */}
 
-          <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
-            <button
-              type="button"
-              aria-expanded={openSections.has('clinical')}
-              onClick={() => toggleSection('clinical')}
-              className="w-full min-h-11 px-3 py-2.5 flex items-center justify-between font-medium text-slate-100 bg-sky-950/40"
-            >
-              <span>Clinical &amp; History</span>
+          <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
 
-              {openSections.has('clinical') ? (
-                <ChevronDown className="w-4 h-4 text-sky-400" />
-              ) : (
-                <ChevronRight className="w-4 h-4" />
-              )}
-            </button>
+            <AccordionHeader id="clinical">
+              Clinical &amp; History
+            </AccordionHeader>
 
             {openSections.has('clinical') && (
+
               <div className="p-3 space-y-3">
 
+                {/* AGE AND SEX */}
+
                 <div className="grid grid-cols-2 gap-2.5">
+
                   <div>
-                    <label className="block text-slate-400 mb-1">
+
+                    <label className={labelClass}>
                       Age (years)
                     </label>
 
                     <input
                       type="number"
                       value={patient.Age}
-                      onChange={(e) =>
-                        updateField('Age', Number(e.target.value))
+                      onChange={(event) =>
+                        updateField('Age', Number(event.target.value))
                       }
                       className={inputClass}
                     />
+
                   </div>
 
                   <div>
-                    <label className="block text-slate-400 mb-1">
+
+                    <label className={labelClass}>
                       Sex
                     </label>
 
                     <select
                       value={patient.Sex}
-                      onChange={(e) =>
-                        updateField('Sex', e.target.value)
+                      onChange={(event) =>
+                        updateField('Sex', event.target.value)
                       }
                       className={inputClass}
                     >
                       <option value="Male">Male</option>
                       <option value="Female">Female</option>
                     </select>
+
                   </div>
+
                 </div>
 
-                {/* CLICKABLE BMI */}
+                {/* BMI EDITOR */}
 
                 <div>
-                  <label className="block text-slate-400 mb-1">
+
+                  <label className={labelClass}>
                     Body mass index (kg/m²)
                   </label>
 
                   <button
                     type="button"
-                    onClick={() => setShowBmiEditor(!showBmiEditor)}
+                    onClick={() => setShowBmiEditor((value) => !value)}
                     aria-expanded={showBmiEditor}
-                    className="w-full min-h-11 px-3 py-2 rounded-lg glass-input text-sky-300 font-semibold flex items-center justify-between gap-2 hover:bg-sky-400/10 active:scale-[0.99] transition-all focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    className="
+                      w-full
+                      min-h-11
+                      px-3
+                      py-2
+                      rounded-lg
+                      glass-input
+                      text-sky-300
+                      font-semibold
+                      flex
+                      items-center
+                      justify-between
+                      gap-2
+                      touch-manipulation
+                      focus:outline-none
+                      focus:ring-2
+                      focus:ring-sky-400
+                    "
                   >
+
                     <span>{bmi} kg/m²</span>
 
                     {showBmiEditor ? (
@@ -324,13 +478,18 @@ export default function App() {
                     ) : (
                       <Pencil className="w-4 h-4" />
                     )}
+
                   </button>
 
                   {showBmiEditor && (
+
                     <div className="mt-2 p-3 rounded-lg bg-slate-900/70 border border-sky-400/20 space-y-3">
+
                       <div className="grid grid-cols-2 gap-2">
+
                         <div>
-                          <label className="block text-slate-400 mb-1">
+
+                          <label className={labelClass}>
                             Weight (kg)
                           </label>
 
@@ -339,20 +498,22 @@ export default function App() {
                             min="1"
                             step="0.1"
                             value={patient.Weight}
-                            onChange={(e) =>
+                            onChange={(event) =>
                               updateField(
                                 'Weight',
-                                e.target.value === ''
+                                event.target.value === ''
                                   ? ''
-                                  : Number(e.target.value)
+                                  : Number(event.target.value)
                               )
                             }
                             className={inputClass}
                           />
+
                         </div>
 
                         <div>
-                          <label className="block text-slate-400 mb-1">
+
+                          <label className={labelClass}>
                             Height (cm)
                           </label>
 
@@ -361,20 +522,23 @@ export default function App() {
                             min="1"
                             step="0.1"
                             value={patient.Length}
-                            onChange={(e) =>
+                            onChange={(event) =>
                               updateField(
                                 'Length',
-                                e.target.value === ''
+                                event.target.value === ''
                                   ? ''
-                                  : Number(e.target.value)
+                                  : Number(event.target.value)
                               )
                             }
                             className={inputClass}
                           />
+
                         </div>
+
                       </div>
 
                       <div className="flex items-center justify-between gap-2">
+
                         <span className="text-slate-400">
                           Calculated BMI
                         </span>
@@ -382,58 +546,72 @@ export default function App() {
                         <span className="text-lg font-bold text-sky-300">
                           {bmi}
                         </span>
+
                       </div>
 
                       <p className="text-[10px] text-slate-400">
-                        BMI updates automatically when weight or height changes.
+                        BMI is calculated from weight and height. It is not
+                        automatically a trained-model input.
                       </p>
 
                       <button
                         type="button"
                         onClick={() => setShowBmiEditor(false)}
-                        className="w-full min-h-10 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/30"
+                        className="w-full min-h-11 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/30 touch-manipulation"
                       >
                         Done
                       </button>
+
                     </div>
+
                   )}
+
                 </div>
 
+                {/* BP AND PULSE */}
+
                 <div className="grid grid-cols-2 gap-2.5">
+
                   <div>
-                    <label className="block text-slate-400 mb-1">
+
+                    <label className={labelClass}>
                       Systolic BP (mmHg)
                     </label>
 
                     <input
                       type="number"
                       value={patient.BP}
-                      onChange={(e) =>
-                        updateField('BP', Number(e.target.value))
+                      onChange={(event) =>
+                        updateField('BP', Number(event.target.value))
                       }
                       className={inputClass}
                     />
+
                   </div>
 
                   <div>
-                    <label className="block text-slate-400 mb-1">
+
+                    <label className={labelClass}>
                       Pulse rate (bpm)
                     </label>
 
                     <input
                       type="number"
                       value={patient.PR}
-                      onChange={(e) =>
-                        updateField('PR', Number(e.target.value))
+                      onChange={(event) =>
+                        updateField('PR', Number(event.target.value))
                       }
                       className={inputClass}
                     />
+
                   </div>
+
                 </div>
 
                 {/* RISK FACTORS */}
 
                 <div className="space-y-2 pt-1">
+
                   {[
                     ['DM', 'Diabetes mellitus'],
                     ['HTN', 'Hypertension'],
@@ -442,29 +620,36 @@ export default function App() {
                     ['FH', 'Family history of CAD'],
                     ['DLP', 'Dyslipidemia'],
                   ].map(([key, label]) => (
+
                     <label
                       key={key}
-                      className="flex items-center gap-2 min-h-7 text-slate-200 cursor-pointer"
+                      className="flex items-center gap-2 min-h-9 text-slate-200 cursor-pointer touch-manipulation"
                     >
+
                       <input
                         type="checkbox"
                         checked={patient[key] === 1}
-                        onChange={(e) =>
+                        onChange={(event) =>
                           updateField(
                             key,
-                            e.target.checked ? 1 : 0
+                            event.target.checked ? 1 : 0
                           )
                         }
-                        className="accent-sky-400 rounded"
+                        className="w-4 h-4 accent-sky-400 rounded"
                       />
+
                       {label}
+
                     </label>
+
                   ))}
+
                 </div>
 
-                {/* CHEST PAIN & SYMPTOMS */}
+                {/* CHEST PAIN AND SYMPTOMS */}
 
                 <div className="space-y-2 pt-2 border-t border-sky-400/15">
+
                   {[
                     {
                       key: 'Typical Chest Pain',
@@ -491,38 +676,46 @@ export default function App() {
                       offVal: 'N',
                     },
                   ].map(({ key, label, onVal, offVal }) => (
+
                     <label
                       key={key}
-                      className="flex items-center gap-2 min-h-7 text-slate-200 cursor-pointer"
+                      className="flex items-center gap-2 min-h-9 text-slate-200 cursor-pointer touch-manipulation"
                     >
+
                       <input
                         type="checkbox"
                         checked={patient[key] === onVal}
-                        onChange={(e) =>
+                        onChange={(event) =>
                           updateField(
                             key,
-                            e.target.checked ? onVal : offVal
+                            event.target.checked ? onVal : offVal
                           )
                         }
-                        className="accent-sky-400 rounded"
+                        className="w-4 h-4 accent-sky-400 rounded"
                       />
 
                       {label}
+
                     </label>
+
                   ))}
+
                 </div>
 
+                {/* FUNCTIONAL CLASS */}
+
                 <div>
-                  <label className="block text-slate-400 mb-1">
+
+                  <label className={labelClass}>
                     Functional class (NYHA I–IV)
                   </label>
 
                   <select
                     value={patient['Function Class']}
-                    onChange={(e) =>
+                    onChange={(event) =>
                       updateField(
                         'Function Class',
-                        Number(e.target.value)
+                        Number(event.target.value)
                       )
                     }
                     className={inputClass}
@@ -533,144 +726,146 @@ export default function App() {
                     <option value={3}>Class III</option>
                     <option value={4}>Class IV</option>
                   </select>
+
                 </div>
 
               </div>
+
             )}
-          </div>
 
+          </section>
+
+          {/* ================================================== */}
           {/* ECG FINDINGS */}
+          {/* ================================================== */}
 
-          <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
-            <button
-              type="button"
-              aria-expanded={openSections.has('ecg')}
-              onClick={() => toggleSection('ecg')}
-              className="w-full min-h-11 px-3 py-2.5 flex items-center justify-between font-medium text-slate-200"
-            >
+          <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
+
+            <AccordionHeader id="ecg">
               ECG findings
-
-              {openSections.has('ecg') ? (
-                <ChevronDown className="w-4 h-4 text-sky-400" />
-              ) : (
-                <ChevronRight className="w-4 h-4" />
-              )}
-            </button>
+            </AccordionHeader>
 
             {openSections.has('ecg') && (
+
               <div className="p-3 space-y-2">
+
                 {[
-                  'Q Wave',
-                  'St Elevation',
-                  'St Depression',
-                  'Tinversion',
-                ].map((col) => (
+                  ['Q Wave', 'Q Wave'],
+                  ['St Elevation', 'ST Elevation'],
+                  ['St Depression', 'ST Depression'],
+                  ['Tinversion', 'T inversion'],
+                ].map(([key, label]) => (
+
                   <label
-                    key={col}
-                    className="flex items-center justify-between gap-2 min-h-9 text-slate-200"
+                    key={key}
+                    className="flex items-center justify-between gap-3 min-h-11 text-slate-200 touch-manipulation"
                   >
-                    <span>{col}</span>
+
+                    <span>{label}</span>
 
                     <input
                       type="checkbox"
-                      checked={patient[col] === 1}
-                      onChange={(e) =>
+                      checked={patient[key] === 1}
+                      onChange={(event) =>
                         updateField(
-                          col,
-                          e.target.checked ? 1 : 0
+                          key,
+                          event.target.checked ? 1 : 0
                         )
                       }
-                      className="accent-sky-400 rounded"
+                      className="w-4 h-4 accent-sky-400 rounded"
                     />
+
                   </label>
+
                 ))}
+
               </div>
+
             )}
-          </div>
 
+          </section>
+
+          {/* ================================================== */}
           {/* LABORATORY */}
+          {/* ================================================== */}
 
-          <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
-            <button
-              type="button"
-              aria-expanded={openSections.has('lab')}
-              onClick={() => toggleSection('lab')}
-              className="w-full min-h-11 px-3 py-2.5 flex items-center justify-between font-medium text-slate-200"
-            >
+          <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
+
+            <AccordionHeader id="lab">
               Laboratory
-
-              {openSections.has('lab') ? (
-                <ChevronDown className="w-4 h-4 text-sky-400" />
-              ) : (
-                <ChevronRight className="w-4 h-4" />
-              )}
-            </button>
+            </AccordionHeader>
 
             {openSections.has('lab') && (
+
               <div className="p-3 grid grid-cols-2 gap-2">
-                {['FBS', 'LDL', 'HDL', 'TG', 'Neut', 'Lymph'].map((col) => (
-                  <label key={col} className="block text-slate-400">
-                    {col}
+
+                {['FBS', 'LDL', 'HDL', 'TG', 'Neut', 'Lymph'].map((key) => (
+
+                  <label key={key} className="block text-slate-400">
+
+                    {key}
 
                     <input
                       type="number"
-                      value={patient[col]}
-                      onChange={(e) =>
-                        updateField(col, Number(e.target.value))
+                      value={patient[key]}
+                      onChange={(event) =>
+                        updateField(key, Number(event.target.value))
                       }
                       className={inputClass}
                     />
+
                   </label>
+
                 ))}
+
               </div>
+
             )}
-          </div>
 
+          </section>
+
+          {/* ================================================== */}
           {/* ECHOCARDIOGRAPHY */}
+          {/* ================================================== */}
 
-          <div className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
-            <button
-              type="button"
-              aria-expanded={openSections.has('echo')}
-              onClick={() => toggleSection('echo')}
-              className="w-full min-h-11 px-3 py-2.5 flex items-center justify-between font-medium text-slate-200"
-            >
+          <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 overflow-hidden">
+
+            <AccordionHeader id="echo">
               Echocardiography
-
-              {openSections.has('echo') ? (
-                <ChevronDown className="w-4 h-4 text-sky-400" />
-              ) : (
-                <ChevronRight className="w-4 h-4" />
-              )}
-            </button>
+            </AccordionHeader>
 
             {openSections.has('echo') && (
+
               <div className="p-3 space-y-3">
+
                 <label className="block text-slate-400">
+
                   Ejection Fraction (EF-TTE %)
 
                   <input
                     type="number"
                     value={patient['EF-TTE']}
-                    onChange={(e) =>
+                    onChange={(event) =>
                       updateField(
                         'EF-TTE',
-                        Number(e.target.value)
+                        Number(event.target.value)
                       )
                     }
                     className={inputClass}
                   />
+
                 </label>
 
                 <label className="block text-slate-400">
+
                   Regional Wall Motion Abnormality
 
                   <select
                     value={patient['Region RWMA']}
-                    onChange={(e) =>
+                    onChange={(event) =>
                       updateField(
                         'Region RWMA',
-                        Number(e.target.value)
+                        Number(event.target.value)
                       )
                     }
                     className={inputClass}
@@ -680,24 +875,62 @@ export default function App() {
                     <option value={2}>2 — Moderate</option>
                     <option value={3}>3 — Severe</option>
                   </select>
+
                 </label>
+
+                <label className="block text-slate-400">
+
+                  Valvular Heart Disease
+
+                  <select
+                    value={patient.VHD}
+                    onChange={(event) =>
+                      updateField('VHD', event.target.value)
+                    }
+                    className={inputClass}
+                  >
+                    <option value="None">None</option>
+                    <option value="Mild">Mild</option>
+                    <option value="Moderate">Moderate</option>
+                    <option value="Severe">Severe</option>
+                  </select>
+
+                </label>
+
               </div>
+
             )}
-          </div>
+
+          </section>
 
         </div>
+
       </aside>
 
+      {/* ====================================================== */}
       {/* CENTER PANEL - 3D CARDIAC VISUALIZATION */}
+      {/* ====================================================== */}
 
       <section
-        className={`lg:col-span-5 glass-panel rounded-2xl overflow-hidden relative min-h-[420px] sm:min-h-[500px] lg:min-h-0 ${
-          activeMobilePanel === 'heart'
-            ? 'block'
-            : 'hidden lg:block'
-        } lg:h-full`}
+        className={`
+          lg:col-span-5
+          glass-panel
+          rounded-2xl
+          overflow-hidden
+          relative
+          min-h-0
+          min-w-0
+          h-full
+          ${
+            activeMobilePanel === 'heart'
+              ? 'block'
+              : 'hidden lg:block'
+          }
+        `}
       >
+
         <div className="absolute top-3 sm:top-4 left-3 sm:left-4 z-10 pointer-events-none">
+
           <h2 className="text-sm font-semibold text-white">
             3D Cardiac Visualization
           </h2>
@@ -705,43 +938,74 @@ export default function App() {
           <p className="text-xs text-slate-400">
             Select an artery to inspect its predicted status
           </p>
+
         </div>
 
-        <div className="w-full h-full min-h-[420px]">
+        <div className="w-full h-full min-h-0">
+
           <CardiacMesh
             vessels={vessels}
-            pulseRate={patient.PR}
+            pulseRate={Number(patient.PR) || 70}
             selectedVessel={selectedVessel}
             onSelectVessel={setSelectedVessel}
           />
+
         </div>
 
         {selectedVessel && (
-          <div className="absolute bottom-4 left-4 z-10 rounded-lg bg-slate-950/80 border border-sky-400/30 px-3 py-2 text-xs text-sky-300">
+
+          <div className="absolute bottom-4 left-4 z-10 rounded-lg bg-slate-950/80 border border-sky-400/30 px-3 py-2 text-xs text-sky-300 pointer-events-none">
             Selected artery: {selectedVessel}
           </div>
+
         )}
+
       </section>
 
+      {/* ====================================================== */}
       {/* RIGHT PANEL - MODEL OUTPUTS */}
+      {/* ====================================================== */}
 
       <aside
-        className={`lg:col-span-4 glass-panel rounded-2xl p-3 sm:p-4 min-w-0 overflow-y-auto overscroll-contain space-y-3 sm:space-y-4 ${
-          activeMobilePanel === 'results'
-            ? 'block'
-            : 'hidden lg:block'
-        } lg:h-full`}
+        className={`
+          lg:col-span-4
+          glass-panel
+          rounded-2xl
+          p-3
+          sm:p-4
+          min-w-0
+          min-h-0
+          h-full
+          overflow-y-auto
+          overflow-x-hidden
+          overscroll-y-contain
+          touch-pan-y
+          space-y-3
+          sm:space-y-4
+          pb-28
+          ${
+            activeMobilePanel === 'results'
+              ? 'block'
+              : 'hidden lg:block'
+          }
+        `}
+        style={{
+          WebkitOverflowScrolling: 'touch',
+        }}
       >
 
         {/* OVERALL CAD */}
 
         <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
+
           <div className="flex items-center gap-2 mb-3">
+
             <span className="text-sky-400 font-bold">1</span>
 
             <h2 className="text-sm font-semibold text-white">
               Overall CAD
             </h2>
+
           </div>
 
           <div
@@ -751,37 +1015,50 @@ export default function App() {
                 : 'bg-sky-500/20 border-sky-400/60 text-sky-200'
             }`}
           >
+
             {result.overall_cad?.is_high_risk
               ? 'High risk'
               : 'Low risk'}
+
             {' · '}
+
             {result.overall_cad?.probability ?? '—'}%
+
           </div>
 
           <p className="text-xs text-slate-300 mt-2">
+
             {result.overall_cad?.automated_allowed
               ? `Automated decision allowed (${result.overall_cad?.confidence_pct ?? '—'}% confidence)`
               : 'Defer to cardiologist (borderline uncertainty)'}
+
           </p>
 
           <p className="text-[10px] text-slate-500 mt-2">
-            Prototype output only; not a clinical diagnosis or a substitute for medical assessment.
+            Prototype output only; not a clinical diagnosis or a substitute
+            for medical assessment.
           </p>
+
         </section>
 
         {/* VESSEL PROBABILITIES */}
 
         <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
+
           <div className="flex items-center gap-2 mb-3">
+
             <span className="text-sky-400 font-bold">2</span>
 
             <h2 className="text-sm font-semibold text-white">
               Vessel-specific stenosis probability
             </h2>
+
           </div>
 
           <div className="space-y-2">
+
             {Object.entries(vessels).map(([vessel, probability]) => {
+
               const pct = Math.max(
                 0,
                 Math.min(100, Number(probability) || 0)
@@ -795,51 +1072,78 @@ export default function App() {
                   : 'bg-sky-400';
 
               return (
+
                 <button
                   type="button"
                   key={vessel}
                   onClick={() => setSelectedVessel(vessel)}
-                  className={`w-full min-h-10 flex items-center gap-3 p-1.5 rounded text-left ${
-                    selectedVessel === vessel
-                      ? 'bg-sky-400/15'
-                      : 'hover:bg-sky-400/5'
-                  }`}
+                  className={`
+                    w-full
+                    min-h-11
+                    flex
+                    items-center
+                    gap-3
+                    p-2
+                    rounded
+                    text-left
+                    touch-manipulation
+                    ${
+                      selectedVessel === vessel
+                        ? 'bg-sky-400/15'
+                        : 'hover:bg-sky-400/5'
+                    }
+                  `}
                 >
+
                   <span className="w-10 text-xs font-semibold text-slate-200">
                     {vessel}
                   </span>
 
                   <span className="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+
                     <span
                       className={`block h-full rounded-full transition-all duration-300 ${barColor}`}
-                      style={{ width: `${pct}%` }}
+                      style={{
+                        width: `${pct}%`,
+                      }}
                     />
+
                   </span>
 
                   <span className="w-10 text-right text-xs text-slate-300">
                     {pct}%
                   </span>
+
                 </button>
+
               );
+
             })}
+
           </div>
 
           {selectedVessel && (
+
             <p className="text-xs text-sky-300 mt-2">
               Selected artery: {selectedVessel}
             </p>
+
           )}
+
         </section>
 
         {/* PREDICTION SAFETY */}
 
         <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
+
           <div className="flex items-center gap-2 mb-1">
+
             <span className="text-sky-400 font-bold">3</span>
 
             <h2 className="text-sm font-semibold text-white">
               Prediction safety / uncertainty
             </h2>
+
           </div>
 
           <p className="text-[10px] text-slate-400 mb-3">
@@ -847,11 +1151,14 @@ export default function App() {
           </p>
 
           <div className="space-y-2">
+
             {(result.safety || []).map((row, index) => (
+
               <div
                 key={`${row.signal}-${index}`}
                 className="flex items-center justify-between gap-2 text-xs"
               >
+
                 <span className="text-slate-300">
                   {row.signal}
                 </span>
@@ -861,12 +1168,23 @@ export default function App() {
                 </span>
 
                 <span
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                    row.pass
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                      : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
-                  }`}
+                  className={`
+                    inline-flex
+                    items-center
+                    gap-1
+                    px-1.5
+                    py-0.5
+                    rounded
+                    text-[10px]
+                    font-semibold
+                    ${
+                      row.pass
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                        : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                    }
+                  `}
                 >
+
                   {row.pass ? (
                     <CheckCircle2 className="w-3 h-3" />
                   ) : (
@@ -874,119 +1192,228 @@ export default function App() {
                   )}
 
                   {row.pass ? 'PASS' : 'DEFER'}
+
                 </span>
+
               </div>
+
             ))}
+
           </div>
+
         </section>
 
-        {/* TREESHAP */}
+        {/* TREESHAP EXPLANATION */}
 
         <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
+
           <div className="flex items-center gap-2 mb-1">
+
             <span className="text-sky-400 font-bold">4</span>
 
             <h2 className="text-sm font-semibold text-white">
               Why: Overall CAD (TreeSHAP)
             </h2>
+
           </div>
 
           <p className="text-[10px] text-slate-400 mb-3">
-            Bars show how much each measurement pushed the estimate up or down.
+            Bars show how much each measurement pushed the estimate up
+            or down.
           </p>
 
           <div className="space-y-2">
-            {(result.shap_drivers || []).slice(0, 6).map(
-              (item, index) => {
-                const widthPct = Math.min(
-                  100,
-                  Math.abs(Number(item.pp) || 0) * 7.5
-                );
 
-                const isPositive = Number(item.pp) >= 0;
+            {(result.shap_drivers || []).slice(0, 6).map((item, index) => {
 
-                return (
-                  <div
-                    key={`${item.feature}-${index}`}
-                    className="grid grid-cols-5 gap-2 items-center text-xs"
-                  >
-                    <span className="col-span-2 text-slate-300 truncate">
-                      {item.feature}
-                    </span>
+              const widthPct = Math.min(
+                100,
+                Math.abs(Number(item.pp) || 0) * 7.5
+              );
 
-                    <span className="col-span-2 h-2 bg-slate-800 rounded-full overflow-hidden">
-                      <span
-                        className={`block h-full rounded-full ${
-                          isPositive
-                            ? 'bg-rose-500'
-                            : 'bg-sky-400'
-                        }`}
-                        style={{ width: `${widthPct}%` }}
-                      />
-                    </span>
+              const isPositive = Number(item.pp) >= 0;
+
+              return (
+
+                <div
+                  key={`${item.feature}-${index}`}
+                  className="grid grid-cols-5 gap-2 items-center text-xs"
+                >
+
+                  <span className="col-span-2 text-slate-300 truncate">
+                    {item.feature}
+                  </span>
+
+                  <span className="col-span-2 h-2 bg-slate-800 rounded-full overflow-hidden">
 
                     <span
-                      className={`text-right font-mono text-[11px] ${
+                      className={`block h-full rounded-full ${
                         isPositive
-                          ? 'text-rose-300'
-                          : 'text-sky-300'
+                          ? 'bg-rose-500'
+                          : 'bg-sky-400'
                       }`}
-                    >
-                      {isPositive ? '+' : ''}
-                      {Number(item.pp).toFixed(1)} pp
-                    </span>
-                  </div>
-                );
-              }
-            )}
+                      style={{
+                        width: `${widthPct}%`,
+                      }}
+                    />
+
+                  </span>
+
+                  <span
+                    className={`text-right font-mono text-[11px] ${
+                      isPositive
+                        ? 'text-rose-300'
+                        : 'text-sky-300'
+                    }`}
+                  >
+
+                    {isPositive ? '+' : ''}
+                    {Number(item.pp).toFixed(1)} pp
+
+                  </span>
+
+                </div>
+
+              );
+
+            })}
+
           </div>
+
         </section>
+
       </aside>
 
+      {/* ====================================================== */}
       {/* MOBILE BOTTOM NAVIGATION */}
+      {/* ====================================================== */}
 
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-50 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-slate-950/95 backdrop-blur-xl border-t border-sky-400/20">
+      <nav
+        className="
+          lg:hidden
+          fixed
+          bottom-0
+          left-0
+          right-0
+          z-[100]
+          px-3
+          pt-2
+          pb-[max(10px,env(safe-area-inset-bottom))]
+          bg-slate-950/95
+          backdrop-blur-xl
+          border-t
+          border-sky-400/20
+        "
+      >
+
         <div className="grid grid-cols-3 gap-2 max-w-lg mx-auto">
+
+          {/* PATIENT TAB */}
+
           <button
             type="button"
             onClick={() => setActiveMobilePanel('clinical')}
-            className={`min-h-12 flex flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-medium transition-colors ${
-              activeMobilePanel === 'clinical'
-                ? 'bg-sky-400/15 text-sky-300'
-                : 'text-slate-400'
-            }`}
+            aria-current={
+              activeMobilePanel === 'clinical' ? 'page' : undefined
+            }
+            className={`
+              min-h-12
+              flex
+              flex-col
+              items-center
+              justify-center
+              gap-1
+              rounded-xl
+              text-[10px]
+              font-medium
+              transition-colors
+              touch-manipulation
+              ${
+                activeMobilePanel === 'clinical'
+                  ? 'bg-sky-400/15 text-sky-300'
+                  : 'text-slate-400'
+              }
+            `}
           >
+
             <UserRound className="w-5 h-5" />
+
             Patient
+
           </button>
+
+          {/* HEART TAB */}
 
           <button
             type="button"
             onClick={() => setActiveMobilePanel('heart')}
-            className={`min-h-12 flex flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-medium transition-colors ${
-              activeMobilePanel === 'heart'
-                ? 'bg-sky-400/15 text-sky-300'
-                : 'text-slate-400'
-            }`}
+            aria-current={
+              activeMobilePanel === 'heart' ? 'page' : undefined
+            }
+            className={`
+              min-h-12
+              flex
+              flex-col
+              items-center
+              justify-center
+              gap-1
+              rounded-xl
+              text-[10px]
+              font-medium
+              transition-colors
+              touch-manipulation
+              ${
+                activeMobilePanel === 'heart'
+                  ? 'bg-sky-400/15 text-sky-300'
+                  : 'text-slate-400'
+              }
+            `}
           >
+
             <HeartPulse className="w-5 h-5" />
+
             3D Heart
+
           </button>
+
+          {/* RESULTS TAB */}
 
           <button
             type="button"
             onClick={() => setActiveMobilePanel('results')}
-            className={`min-h-12 flex flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-medium transition-colors ${
-              activeMobilePanel === 'results'
-                ? 'bg-sky-400/15 text-sky-300'
-                : 'text-slate-400'
-            }`}
+            aria-current={
+              activeMobilePanel === 'results' ? 'page' : undefined
+            }
+            className={`
+              min-h-12
+              flex
+              flex-col
+              items-center
+              justify-center
+              gap-1
+              rounded-xl
+              text-[10px]
+              font-medium
+              transition-colors
+              touch-manipulation
+              ${
+                activeMobilePanel === 'results'
+                  ? 'bg-sky-400/15 text-sky-300'
+                  : 'text-slate-400'
+              }
+            `}
           >
+
             <LayoutDashboard className="w-5 h-5" />
+
             Results
+
           </button>
+
         </div>
+
       </nav>
+
     </main>
   );
 }
