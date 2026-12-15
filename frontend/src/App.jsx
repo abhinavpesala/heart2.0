@@ -45,7 +45,7 @@ const INITIAL_PATIENT = {
   'Q Wave': 0,
   'St Elevation': 0,
   'St Depression': 1,
-  T inversion: 1,
+  'T inversion': 1,
   FBS: 98,
   LDL: 115,
   HDL: 42,
