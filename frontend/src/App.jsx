@@ -127,14 +127,14 @@ const validateVitals = (values) => {
 
   if (!Number.isFinite(systolicBP)) {
     errors.BP = 'Systolic BP is required.';
-  } else if (systolicBP < 70 || systolicBP > 250) {
-    errors.BP = 'Enter a systolic BP between 70 and 250 mmHg.';
+  } else if (systolicBP < 50 || systolicBP > 370) {
+    errors.BP = 'Enter a systolic BP between 50 and 370 mmHg.';
   }
 
   if (!Number.isFinite(pulseRate)) {
     errors.PR = 'Pulse rate is required.';
-  } else if (pulseRate < 30 || pulseRate > 220) {
-    errors.PR = 'Enter a pulse rate between 30 and 220 bpm.';
+  } else if (pulseRate < 26 || pulseRate > 600) {
+    errors.PR = 'Enter a pulse rate between 26 and 600 bpm.';
   }
 
   return errors;
@@ -631,8 +631,8 @@ export default function App() {
 
                     <input
                       type="number"
-                      min="70"
-                      max="250"
+                      min="50"
+                      max="370"
                       step="1"
                       required
                       inputMode="numeric"
@@ -665,8 +665,8 @@ export default function App() {
 
                     <input
                       type="number"
-                      min="30"
-                      max="220"
+                      min="26"
+                      max="600"
                       step="1"
                       required
                       inputMode="numeric"
@@ -698,8 +698,8 @@ export default function App() {
                     role="alert"
                     className="rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200"
                   >
-                    Prediction is paused. Enter a valid systolic BP (70–250 mmHg)
-                    and pulse rate (30–220 bpm) to continue.
+                    Prediction is paused. Enter a valid systolic BP (50–370 mmHg)
+                    and pulse rate (26–600 bpm) to continue.
                   </div>
                 )}
 
