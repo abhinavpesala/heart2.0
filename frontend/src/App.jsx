@@ -109,6 +109,38 @@ const inputClass =
 const labelClass = 'block text-slate-400 mb-1';
 
 // ============================================================
+// VITAL-SIGN VALIDATION
+// ============================================================
+
+const validateVitals = (values) => {
+  const errors = {};
+
+  const systolicBP =
+    values.BP === '' || values.BP === null || values.BP === undefined
+      ? NaN
+      : Number(values.BP);
+
+  const pulseRate =
+    values.PR === '' || values.PR === null || values.PR === undefined
+      ? NaN
+      : Number(values.PR);
+
+  if (!Number.isFinite(systolicBP)) {
+    errors.BP = 'Systolic BP is required.';
+  } else if (systolicBP < 70 || systolicBP > 250) {
+    errors.BP = 'Enter a systolic BP between 70 and 250 mmHg.';
+  }
+
+  if (!Number.isFinite(pulseRate)) {
+    errors.PR = 'Pulse rate is required.';
+  } else if (pulseRate < 30 || pulseRate > 220) {
+    errors.PR = 'Enter a pulse rate between 30 and 220 bpm.';
+  }
+
+  return errors;
+};
+
+// ============================================================
 // MAIN APP
 // ============================================================
 
@@ -133,6 +165,10 @@ export default function App() {
 
   // Prediction result
   const [result, setResult] = useState(INITIAL_RESULT);
+
+  // Validate vital signs before any prediction can be requested.
+  const vitalErrors = validateVitals(patient);
+  const hasVitalErrors = Object.keys(vitalErrors).length > 0;
 
   // ==========================================================
   // ACCORDION HANDLER
@@ -180,6 +216,13 @@ export default function App() {
   // ==========================================================
 
   const runPrediction = async (payload) => {
+    const errors = validateVitals(payload);
+
+    if (Object.keys(errors).length > 0) {
+      setApiStatus('invalid');
+      return;
+    }
+
     setApiStatus('updating');
 
     try {
@@ -233,6 +276,12 @@ export default function App() {
 
   useEffect(() => {
     if (!liveUpdate) return undefined;
+
+    // Do not schedule or send a request while either vital sign is invalid.
+    if (Object.keys(validateVitals(patient)).length > 0) {
+      setApiStatus('invalid');
+      return undefined;
+    }
 
     const timer = setTimeout(() => {
       runPrediction(patient);
@@ -337,7 +386,9 @@ export default function App() {
               </h1>
 
               <span className="text-[10px] text-sky-300/80">
-                {apiStatus === 'live'
+                {apiStatus === 'invalid'
+                  ? '● Enter valid BP and pulse to predict'
+                  : apiStatus === 'live'
                   ? '● Live ML Engine Connected'
                   : apiStatus === 'updating'
                   ? '● Calculating...'
@@ -580,12 +631,29 @@ export default function App() {
 
                     <input
                       type="number"
-                      value={patient.BP}
+                      min="70"
+                      max="250"
+                      step="1"
+                      required
+                      inputMode="numeric"
+                      aria-invalid={Boolean(vitalErrors.BP)}
+                      aria-describedby={vitalErrors.BP ? 'bp-error' : undefined}
+                      value={patient.BP ?? ''}
                       onChange={(event) =>
-                        updateField('BP', Number(event.target.value))
+                        updateField(
+                          'BP',
+                          event.target.value === '' ? '' : Number(event.target.value)
+                        )
                       }
-                      className={inputClass}
+                      className={`${inputClass} ${
+                        vitalErrors.BP ? 'border border-rose-400 focus:ring-rose-400' : ''
+                      }`}
                     />
+                    {vitalErrors.BP && (
+                      <p id="bp-error" role="alert" className="mt-1 text-[10px] text-rose-300">
+                        {vitalErrors.BP}
+                      </p>
+                    )}
 
                   </div>
 
@@ -597,16 +665,43 @@ export default function App() {
 
                     <input
                       type="number"
-                      value={patient.PR}
+                      min="30"
+                      max="220"
+                      step="1"
+                      required
+                      inputMode="numeric"
+                      aria-invalid={Boolean(vitalErrors.PR)}
+                      aria-describedby={vitalErrors.PR ? 'pulse-error' : undefined}
+                      value={patient.PR ?? ''}
                       onChange={(event) =>
-                        updateField('PR', Number(event.target.value))
+                        updateField(
+                          'PR',
+                          event.target.value === '' ? '' : Number(event.target.value)
+                        )
                       }
-                      className={inputClass}
+                      className={`${inputClass} ${
+                        vitalErrors.PR ? 'border border-rose-400 focus:ring-rose-400' : ''
+                      }`}
                     />
+                    {vitalErrors.PR && (
+                      <p id="pulse-error" role="alert" className="mt-1 text-[10px] text-rose-300">
+                        {vitalErrors.PR}
+                      </p>
+                    )}
 
                   </div>
 
                 </div>
+
+                {hasVitalErrors && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200"
+                  >
+                    Prediction is paused. Enter a valid systolic BP (70–250 mmHg)
+                    and pulse rate (30–220 bpm) to continue.
+                  </div>
+                )}
 
                 {/* RISK FACTORS */}
 
@@ -994,6 +1089,25 @@ export default function App() {
         }}
       >
 
+        {hasVitalErrors ? (
+          <section
+            role="alert"
+            className="rounded-xl border border-rose-400/30 bg-rose-500/10 p-4"
+          >
+            <h2 className="text-sm font-semibold text-rose-200">
+              Prediction unavailable
+            </h2>
+            <p className="mt-2 text-xs text-slate-200">
+              A CAD prediction will not be requested or displayed until both
+              vital signs are valid.
+            </p>
+            <ul className="mt-3 space-y-1 text-xs text-rose-200">
+              {vitalErrors.BP && <li>• {vitalErrors.BP}</li>}
+              {vitalErrors.PR && <li>• {vitalErrors.PR}</li>}
+            </ul>
+          </section>
+        ) : (
+          <>
         {/* OVERALL CAD */}
 
         <section className="rounded-xl border border-sky-400/20 bg-slate-950/30 p-3">
@@ -1281,6 +1395,8 @@ export default function App() {
           </div>
 
         </section>
+          </>
+        )}
 
       </aside>
 
